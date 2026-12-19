@@ -1,0 +1,31 @@
+"""Action-specific response checks; failures may carry partial evidence."""
+import json
+from pathlib import Path
+from jsonschema import Draft202012Validator
+from .contracts import ContractError, validate_response
+
+SCHEMAS = json.loads((Path(__file__).resolve().parents[1] / "schemas/response-data.json").read_text())
+
+def validate_action_response(tool, action, response):
+    validate_response(response)
+    try:
+        schema = SCHEMAS[tool][action]
+    except KeyError:
+        raise ContractError("unknown response action") from None
+    data = response["data"]
+    status = response["status"]
+    if status in ("failed", "denied", "conflict") and not data:
+        return
+    if not Draft202012Validator(schema).is_valid(data):
+        raise ContractError("invalid action response data")
+    if tool in ("execute", "validate"):
+        if status == "accepted" and not data.get("job_id"):
+            raise ContractError("accepted execution requires job id")
+        if status == "ok" and (not data.get("steps") or any(s["status"] != "ok" or s["exit_code"] != 0 for s in data["steps"])):
+            raise ContractError("successful execution requires successful steps")
+    if tool == "git" and status == "ok":
+        required = {"review": "review_id", "branch": "head", "commit": "committed", "push": "pushed", "publish": "pushed"}[action]
+        if not data.get(required) or (action == "publish" and not data.get("committed")):
+            raise ContractError("missing git success evidence")
+    if tool == "patch" and status == "ok" and data["rollback"] != "not_needed":
+        raise ContractError("successful patch cannot report rollback")
