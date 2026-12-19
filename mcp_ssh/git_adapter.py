@@ -7,7 +7,7 @@ class GitAdapter:
         self.remote_reader=remote_reader
         self.publisher=publisher
     def command(self,*args):
-        result=self.backend.run(("git","--no-optional-locks","-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","commit.gpgsign=false",*args),".",120)
+        result=self.backend.run(("git","--no-replace-objects","--no-optional-locks","-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","commit.gpgsign=false",*args),".",120)
         if result.status!="ok" or result.exit_code!=0 or result.truncated or result.log_error:
             raise RuntimeError("Git command failed or output incomplete")
         return result.stdout
@@ -18,11 +18,11 @@ class GitAdapter:
         return head
     def branch(self,name):
         self.command("switch","-c",name)
-    def review_diff(self):
+    def review_diff(self, base="HEAD"):
         # Reject untracked files until a complete review can include them.
         if self.command("ls-files","--others","--exclude-standard").strip():
             raise RuntimeError("untracked files require explicit review support")
-        return self.command("diff","--no-ext-diff","--no-textconv","--binary","HEAD","--")
+        return self.command("diff","--no-ext-diff","--no-textconv","--binary",base,"--")
     def commit(self,message):
         self.command("add","-u","--")
         self.command("-c","user.name=MCP SSH","-c","user.email=mcp-ssh@localhost","commit","-m",message)
@@ -30,7 +30,7 @@ class GitAdapter:
         if self.remote_reader is None:
             raise RuntimeError("trusted remote reader unavailable")
         return self.remote_reader()
-    def push(self,*,expected_remote,expected_head):
+    def push(self,*,expected_remote,expected_head,expected_diff):
         if self.publisher is None:
             raise RuntimeError("trusted publisher unavailable")
-        self.publisher(expected_remote=expected_remote,expected_head=expected_head)
+        self.publisher(expected_remote=expected_remote,expected_head=expected_head,expected_diff=expected_diff)

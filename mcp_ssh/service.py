@@ -10,9 +10,10 @@ from .dispatcher import Dispatcher
 from .changes import ChangeService
 from .router import Router, build_mcp
 from .git_service import GitService
+from .trusted_remote import remote_adapter_factory
 
 
-def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None):
+def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None):
     if os.getuid() == 0:
         raise PermissionError("non-root service required")
     registry = Registry(workspaces)
@@ -34,6 +35,10 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
     ledger = ReplayLedger(state / "ledger")
     backend = BackendFactory(artifact_directory=state / "artifacts",
                              lock_directory=locks, delegated_root=delegated)
+    if remote_targets is not None:
+        if git_adapter_factory is not None or not remote_targets.keys() <= workspaces.keys():
+            raise ValueError("invalid remote configuration")
+        git_adapter_factory = remote_adapter_factory(backend, remote_targets, state)
     if validated is not None and git_adapter_factory is None:
         raise ValueError("Git adapter required")
     git = None
@@ -44,9 +49,10 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
                   ChangeService(registry, ledger, locks, backend, profiles), git=git)
 
 
-def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None):
+def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None):
     """Principal and workspace configuration must come from trusted host."""
     if not principal:
         raise ValueError("authenticated principal required")
     return build_mcp(compose(workspaces, profiles, state_directory, delegated_root,
-                             git_adapter_factory=git_adapter_factory, validated=validated), principal)
+                             git_adapter_factory=git_adapter_factory, validated=validated,
+                             remote_targets=remote_targets), principal)
