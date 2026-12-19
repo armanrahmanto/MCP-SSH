@@ -22,6 +22,7 @@ class ReplayLedger:
         self.path = root/"replay.sqlite3"
         with closing(self.connect()) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS requests (principal TEXT, workspace TEXT, id TEXT, digest TEXT NOT NULL, response TEXT, PRIMARY KEY(principal,workspace,id))")
+            db.execute("CREATE TABLE IF NOT EXISTS validation_evidence (principal TEXT, workspace TEXT, revision TEXT, PRIMARY KEY(principal,workspace,revision))")
     def connect(self):
         return sqlite3.connect(self.path, timeout=5)
     def reserve(self, principal, tool, request):
@@ -51,21 +52,16 @@ class ReplayLedger:
             if cur.rowcount != 1:
                 raise ReplayConflict("no matching pending reservation")
 
+            if tool == "validate" and response.get("status") == "ok" and response.get("revision"):
+                from .response_data import validate_action_response
+                validate_action_response(tool, request["action"], response)
+                db.execute("INSERT OR IGNORE INTO validation_evidence VALUES (?,?,?)",
+                           (principal, request["workspace_id"], response["revision"]))
+
     def validated(self, principal, workspace, revision):
-        """Only completed successful validation of the exact revision qualifies."""
         if not revision:
             return False
         with closing(self.connect()) as db:
-            rows = db.execute(
-                "SELECT response FROM requests WHERE principal=? AND workspace=? AND response IS NOT NULL",
-                (principal, workspace))
-            for (body,) in rows:
-                result = json.loads(body)
-                if (result.get("revision") == revision
-                        and result.get("status") == "ok"
-                        and result.get("summary") == "ok"
-                        and result.get("data", {}).get("steps")):
-                    # Tool identity must be persisted separately before this
-                    # response can authorize publication.
-                    continue
-        return False
+            return db.execute(
+                "SELECT 1 FROM validation_evidence WHERE principal=? AND workspace=? AND revision=?",
+                (principal, workspace, revision)).fetchone() is not None
