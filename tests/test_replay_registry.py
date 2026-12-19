@@ -28,3 +28,13 @@ class ReplayTests(unittest.TestCase):
                 registry.authorize("other","w")
             with self.assertRaises(ValueError):
                 Registry({"w":w,"alias":w})
+
+    def test_capacity_preserves_replay(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger=ReplayLedger(root,max_requests=1)
+            req={"workspace_id":"w","request_id":"r"}
+            ledger.reserve("p","execute",req)
+            ledger.finish("p","execute",req,{"status":"ok"})
+            with self.assertRaises(ReplayConflict):
+                ledger.reserve("p","execute",{**req,"request_id":"new"})
+            self.assertEqual(ledger.reserve("p","execute",req),{"status":"ok"})
