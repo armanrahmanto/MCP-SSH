@@ -41,7 +41,7 @@ class ReplayLedger:
                 raise ReplayConflict("ledger capacity exhausted; operator required")
             db.execute("INSERT INTO requests VALUES (?,?,?,?,NULL)",(*key,digest))
         return None
-    def finish(self, principal, tool, request, response):
+    def finish(self, principal, tool, request, response, *, patch_validated=False):
         key = (principal,request["workspace_id"],request["request_id"])
         digest = hashlib.sha256(canonical([tool,request]).encode()).hexdigest()
         body = canonical(response)
@@ -52,7 +52,9 @@ class ReplayLedger:
             if cur.rowcount != 1:
                 raise ReplayConflict("no matching pending reservation")
 
-            if tool == "validate" and response.get("status") == "ok" and response.get("revision"):
+            validated_patch = (tool == "patch" and patch_validated and request["action"] == "apply"
+                               and bool(request["payload"].get("validation_profile")))
+            if (tool == "validate" or validated_patch) and response.get("status") == "ok" and response.get("revision"):
                 from .response_data import validate_action_response
                 validate_action_response(tool, request["action"], response)
                 db.execute("INSERT OR IGNORE INTO validation_evidence VALUES (?,?,?)",
