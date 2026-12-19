@@ -12,3 +12,36 @@ For the specific owner-reported 740e806 failure (SOURCE_SKIPPED during first rea
 Staging on 740e806 recovered and passed owner STDIO smoke. See PROJECT_STATE.md for M10 measurements and limitations. Owner approved pilot plus a dedicated MCP-SSH development clone; other projects excluded. Run `bash scripts/prepare_cutover.sh "$PWD" <reviewed main SHA>` as root from synchronized checkout. It runs an isolated actual abrupt-worker-death probe, provisions one new 1GiB bounded image, clones the reviewed repository locally without hardlinks as mcpdev, verifies default project context and installs/enables only three stage mount units for boot. It creates a protected backup of old server.py and candidate launcher/drop-in under /root/mcp-ssh-v2-rollback; old service/entrypoint remain unchanged. No tunnel restart. Requires ~1.5GiB free before new allocation. If partial failure, stop and inspect; do not repeat blindly. The configured project unit test profile uses system sandbox Python; missing dependencies must be provisioned/reported separately, no false success. GitHub connector remains publication path. Stage backend release is still 740e806; subsequent PR #44 and preparation-only changes do not modify runtime code. 
 
 After preparation succeeds, owner reviews actual mount/registry/recovery evidence. Only then stop mcp-tunnel.service, install the root-owned candidate launcher at the existing entrypoint, install only the new candidate drop-in, daemon-reload and start the same unit. Verify service active and refresh existing connector tools; inspect pilot and MCP-SSH, then use the approved workflow. If discovery/inspection fails, stop same unit, restore exact backup preserving mode/owner, remove only the new drop-in, reload and start old unit, refresh tools. Keep dedicated mounts and backup intact for diagnosis. No changes to tunnel credentials, identity or transport. No other project migration.
+
+## Activation after verified preflight
+Owner preflight on 1f80fdb passed actual crash/replay recovery, dedicated clone/context, all three boot mount units, backup preparation and unchanged legacy service. Agent independently verified mounted/enabled scope and active legacy service. Reboot persistence is configured, not tested by reboot. Proceed only for approved pilot + mcp-ssh scope. Sync the dedicated development copy to the latest reviewed main using the synchronized legacy development checkout, then use the following owner-run commands. No new tunnel, identity, auth, endpoint or unrelated services. This causes brief downtime for the existing MCP tunnel.
+```bash
+# Run from the reviewed synchronized integration checkout as root.
+set -e
+backup=/root/mcp-ssh-v2-rollback
+drop=/etc/systemd/system/mcp-tunnel.service.d/90-mcp-ssh-v2.conf
+test -f "$backup/launcher.py" && test -f "$backup/90-mcp-ssh-v2.conf"
+test ! -L /home/mcpdev/server.py && cmp /home/mcpdev/server.py "$backup/server.py"
+test ! -e "$drop" && test ! -L "$drop"
+for name in pilot state mcp-ssh; do
+    mountpoint -q "/var/lib/mcp-ssh-v2-stage/$name"
+done
+systemctl stop mcp-tunnel.service
+install -o root -g root -m 0644 "$backup/launcher.py" /home/mcpdev/server.py
+install -d -m 0755 /etc/systemd/system/mcp-tunnel.service.d
+install -o root -g root -m 0644 "$backup/90-mcp-ssh-v2.conf" "$drop"
+systemctl daemon-reload
+systemctl start mcp-tunnel.service
+systemctl is-active mcp-tunnel.service
+```
+Refresh the existing ChatGPT connector's tool discovery. Expected names: workspace, inspect, execute, patch, validate, git, job, checkpoint. Verify workspace/inspect for pilot and mcp-ssh, and unknown workspace denied. Check service status without publishing private configuration. If activation or refreshed tool smoke fails, immediately use rollback (same root shell; do not remove staging data):
+```bash
+set -e
+systemctl stop mcp-tunnel.service
+cp -a /root/mcp-ssh-v2-rollback/server.py /home/mcpdev/server.py
+rm -f /etc/systemd/system/mcp-tunnel.service.d/90-mcp-ssh-v2.conf
+systemctl daemon-reload
+systemctl start mcp-tunnel.service
+systemctl is-active mcp-tunnel.service
+```
+Refresh the existing connector again. No automatic production restart by agent. Final acceptance requires verified connector tool discovery and authorized workspace smoke; report failure rather than assuming service active means MCP ready.
