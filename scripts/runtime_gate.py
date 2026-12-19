@@ -64,6 +64,12 @@ def main():
     if any(volume.iterdir()):
         raise ValueError("empty mount required")
     delegated = delegate()
+    if sys.argv[2:] == ["security"]:
+        from scripts.security_gate import run
+        run(volume, delegated)
+        return
+    if sys.argv[2:] not in ([], ["runtime"]):
+        raise ValueError("unknown runtime mode")
     env = dict(os.environ, MCP_REQUIRE_RUNTIME="1", MCP_TEST_VOLUME=str(volume), MCP_TEST_CGROUP=str(delegated))
     subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_sandbox.py", "-v"],
                    env=env, check=True)
