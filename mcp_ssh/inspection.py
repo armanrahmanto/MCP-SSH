@@ -39,7 +39,7 @@ def read_source(root,relative):
     finally:
         os.close(fd)
 
-def query(root,payload):
+def query(root,payload, *, skipped=None):
     """Internal helper; caller must authorize and lock workspace."""
     if payload.get("cursor") or payload.get("dependencies"):
         raise ContractError("cursor/dependency mode not implemented")
@@ -79,6 +79,8 @@ def query(root,payload):
                 try:
                     content,digest=read_source(root,path)
                 except (OSError,UnicodeError,ValueError,ResourceUnavailable):
+                    if skipped is not None:
+                        skipped.append(path)
                     continue
                 total+=len(content.encode("utf-8"))
                 if total>16*1024*1024:
