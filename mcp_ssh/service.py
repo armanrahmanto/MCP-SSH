@@ -34,11 +34,11 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
     ledger = ReplayLedger(state / "ledger")
     backend = BackendFactory(artifact_directory=state / "artifacts",
                              lock_directory=locks, delegated_root=delegated)
-    if (git_adapter_factory is None) != (validated is None):
-        raise ValueError("Git requires both trusted adapter and validation evidence")
+    if validated is not None and git_adapter_factory is None:
+        raise ValueError("Git adapter required")
     git = None
     if git_adapter_factory is not None:
-        git = GitService(registry, ledger, locks, git_adapter_factory, validated)
+        git = GitService(registry, ledger, locks, git_adapter_factory, validated or ledger.validated)
     return Router(ContextService(registry, locks),
                   Dispatcher(registry, ledger, locks, backend),
                   ChangeService(registry, ledger, locks, backend, profiles), git=git)
