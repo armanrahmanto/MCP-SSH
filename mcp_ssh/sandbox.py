@@ -6,12 +6,16 @@ import subprocess
 import time
 from pathlib import Path
 from .batch import StepResult
+from .resources import CgroupGuard, ResourceUnavailable
+from threading import BoundedSemaphore
+
+_SLOTS = BoundedSemaphore(1)
 
 class SandboxUnavailable(RuntimeError):
     pass
 
 class BubblewrapBackend:
-    def __init__(self, workspace, *, executable="/usr/bin/bwrap", output_limit=4096):
+    def __init__(self, workspace, *, executable="/usr/bin/bwrap", output_limit=4096, delegated_root=None):
         self.root = Path(workspace).resolve(strict=True)
         self.executable = Path(executable)
         if not self.root.is_dir() or self.root == Path("/") or not self.executable.is_absolute() or not self.executable.is_file() or not os.access(self.executable, os.X_OK):
@@ -19,6 +23,7 @@ class BubblewrapBackend:
         if not 1 <= output_limit <= 4096:
             raise ValueError("invalid output limit")
         self.output_limit = output_limit
+        self.delegated_root = delegated_root
 
     def command(self, argv, cwd):
         target = (self.root / cwd).resolve(strict=True)
@@ -40,8 +45,18 @@ class BubblewrapBackend:
     def run(self, argv, cwd, timeout_s):
         if not 0 < timeout_s <= 300:
             raise ValueError("invalid timeout")
+        if self.delegated_root is None:
+            raise ResourceUnavailable("delegated cgroup required")
+        if not _SLOTS.acquire(blocking=False):
+            raise ResourceUnavailable("execution slot busy")
+        try:
+            with CgroupGuard(self.delegated_root) as guard:
+                return self._capture(guard.launcher_args(self.command(argv, cwd)), timeout_s)
+        finally:
+            _SLOTS.release()
+
+    def _capture(self, cmd, timeout_s):
         start = time.monotonic()
-        cmd = self.command(argv, cwd)
         buffers = [bytearray(), bytearray()]
         truncated = False
         timed_out = False
