@@ -6,6 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 from .batch import StepResult
+from .capture import LogCapture
 from .resources import CgroupGuard, ResourceUnavailable
 from threading import BoundedSemaphore
 
@@ -15,7 +16,7 @@ class SandboxUnavailable(RuntimeError):
     pass
 
 class BubblewrapBackend:
-    def __init__(self, workspace, *, executable="/usr/bin/bwrap", output_limit=4096, delegated_root=None):
+    def __init__(self, workspace, *, executable="/usr/bin/bwrap", output_limit=4096, delegated_root=None, artifact_store=None, principal=None, workspace_id=None, secrets=()):
         self.root = Path(workspace).resolve(strict=True)
         self.executable = Path(executable)
         if not self.root.is_dir() or self.root == Path("/") or not self.executable.is_absolute() or not self.executable.is_file() or not os.access(self.executable, os.X_OK):
@@ -24,6 +25,10 @@ class BubblewrapBackend:
             raise ValueError("invalid output limit")
         self.output_limit = output_limit
         self.delegated_root = delegated_root
+        self.artifact_store = artifact_store
+        self.principal = principal
+        self.workspace_id = workspace_id
+        self.secrets = tuple(secrets)
 
     def command(self, argv, cwd):
         target = (self.root / cwd).resolve(strict=True)
@@ -57,8 +62,7 @@ class BubblewrapBackend:
 
     def _capture(self, cmd, timeout_s):
         start = time.monotonic()
-        buffers = [bytearray(), bytearray()]
-        truncated = False
+        capture = LogCapture(self.artifact_store, self.principal, self.workspace_id, self.secrets, self.output_limit)
         timed_out = False
         with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               env={"PATH": "/usr/bin:/bin"}, start_new_session=True) as proc:
@@ -76,10 +80,7 @@ class BubblewrapBackend:
                             if not chunk:
                                 sel.unregister(key.fileobj)
                                 continue
-                            buf = buffers[key.data]
-                            room = self.output_limit - len(buf)
-                            buf.extend(chunk[:room])
-                            truncated |= len(chunk) > room
+                            capture.feed(key.data, chunk)
                 if not timed_out:
                     try:
                         proc.wait(timeout=max(0, timeout_s - (time.monotonic() - start)))
@@ -93,6 +94,7 @@ class BubblewrapBackend:
                         pass
                     proc.wait()
             code = proc.returncode
+        stdout, stderr, truncated, artifacts, log_error = capture.finish()
         return StepResult("timeout" if timed_out else "ok" if code == 0 else "failed",
                           None if timed_out else code, int((time.monotonic()-start)*1000),
-                          *(buf.decode("utf-8", errors="replace") for buf in buffers), truncated)
+                          stdout, stderr, truncated, artifacts, log_error)
