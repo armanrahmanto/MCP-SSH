@@ -40,6 +40,7 @@ class ChangeService:
                     if previous is not None:
                         validate_action_response(tool,req["action"],previous)
                         return previous
+                patch_validated=False
                 try:
                     rev=snapshot(root)
                     profiles=self.profiles.get(req["workspace_id"],{})
@@ -55,6 +56,7 @@ class ChangeService:
                             status=change["status"]
                             data={k:change[k] for k in ("changed_paths","rollback")}
                             steps=change.get("steps",[])
+                            patch_validated=bool(steps) and status=="ok"
                         else:
                             execution=dict(req,action="run",payload={"steps":profiles[payload["profile"]]})
                             status,steps=run_batch(execution,workspace.policy,backend)
@@ -74,7 +76,7 @@ class ChangeService:
                     # Unknown side effects: leave reservation pending.
                     return finish("failed","RECONCILIATION_REQUIRED")
                 if not dry:
-                    self.ledger.finish(principal,tool,req,result)
+                    self.ledger.finish(principal,tool,req,result,patch_validated=patch_validated)
                 return result
         except PermissionError:
             return finish("denied","DENIED")

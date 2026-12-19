@@ -28,3 +28,43 @@ class PatchTests(unittest.TestCase):
             del payload["validation_profile"]
             self.assertEqual(apply_edits(root,req,policy,Backend(),{})["status"],"ok")
             self.assertEqual((root/"a.py").read_text(),"new")
+
+    def test_patch_validation_evidence(self):
+        from mcp_ssh.changes import ChangeService
+        from mcp_ssh.registry import Registry, Workspace
+        from mcp_ssh.replay import ReplayLedger
+
+        class SuccessBackend:
+            def run(self, *args):
+                return StepResult("ok", 0, 1)
+
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d)
+            root=base/"work"
+            root.mkdir()
+            state=base/"state"
+            state.mkdir(mode=0o700)
+            policy=CommandPolicy(frozenset({"python"}),frozenset({"python3"}))
+            ledger=ReplayLedger(state)
+            registry=Registry({"demo":Workspace(root,frozenset({"p"}),policy)})
+            backend=SuccessBackend()
+            service=ChangeService(registry,ledger,state,lambda *args:backend,
+                                  {"demo":{"unit":[{"argv":["python3","-V"]}]}})
+            payload={"edits":{"a.py":"new"},"expected_hashes":{"a.py":None}}
+            req=dict(request("apply",payload,True),expected_revision=snapshot(root))
+            result=service.run("p","patch",req)
+            self.assertEqual(result["status"],"ok")
+            self.assertFalse(ledger.validated("p","demo",result["revision"]))
+            payload={"edits":{"a.py":"validated"},"expected_hashes":{"a.py":sha256(b"new").hexdigest()},"validation_profile":"unit"}
+            req=dict(request("apply",payload,True),request_id="r2",expected_revision=snapshot(root))
+            result=service.run("p","patch",req)
+            self.assertEqual(result["status"],"ok")
+            self.assertTrue(ledger.validated("p","demo",result["revision"]))
+            self.assertFalse(ledger.validated("other","demo",result["revision"]))
+            self.assertEqual(service.run("p","patch",req),result)
+            backend=Backend()
+            payload={"edits":{"a.py":"failed"},"expected_hashes":{"a.py":sha256(b"validated").hexdigest()},"validation_profile":"unit"}
+            req=dict(request("apply",payload,True),request_id="r3",expected_revision=snapshot(root))
+            result=service.run("p","patch",req)
+            self.assertEqual(result["status"],"failed")
+            self.assertEqual((root/"a.py").read_text(),"validated")
