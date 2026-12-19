@@ -304,13 +304,35 @@
                   "type": "string",
                   "minLength": 1,
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                "edits": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 40,
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
                 }
               },
               "required": [
-                "diff",
                 "expected_hashes"
               ],
-              "additionalProperties": false
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "diff"
+                  ]
+                },
+                {
+                  "required": [
+                    "edits"
+                  ]
+                }
+              ]
             },
             "expected_revision": {
               "type": "string",
@@ -377,13 +399,35 @@
                   "type": "string",
                   "minLength": 1,
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                "edits": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 40,
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
                 }
               },
               "required": [
-                "diff",
                 "expected_hashes"
               ],
-              "additionalProperties": false
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "diff"
+                  ]
+                },
+                {
+                  "required": [
+                    "edits"
+                  ]
+                }
+              ]
             }
           },
           "required": [
