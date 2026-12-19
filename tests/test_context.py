@@ -22,5 +22,8 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(result["status"],"ok")
             self.assertEqual(len(result["data"]["rules"]),2)
             self.assertEqual(len(result["data"]["excerpts"]),2)
+            from hashlib import sha256
+            self.assertEqual({item["sha256"] for item in result["data"]["excerpts"]},
+                             {sha256(b"foo = 1").hexdigest()})
             self.assertTrue(result["revision"])
             self.assertEqual(service.run("other","workspace",req)["status"],"denied")

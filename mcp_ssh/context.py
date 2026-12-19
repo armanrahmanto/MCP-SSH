@@ -55,13 +55,16 @@ class ContextService:
         # Git status is deliberately conservative until trusted Git service exists.
         data=dict(head=None,dirty=True,rules=[],excerpts=[])
         budget=12000
-        def add(path,content,key):
+        def add(path,content,key,digest=None):
             nonlocal budget
             content=redact(content)
             budget-=len(content.encode())+len(path.encode())+200
             if budget<0:
                 raise ResourceUnavailable("context limit; narrow paths")
-            data[key].append(dict(path=path,content=content))
+            item=dict(path=path,content=content)
+            if digest is not None:
+                item["sha256"]=digest
+            data[key].append(item)
         if payload.get("include_rules",True):
             for path in ("AGENTS.md","PROJECT_STATE.md"):
                 try:
@@ -71,9 +74,9 @@ class ContextService:
                     continue
                 add(path,content,"rules")
         for path in payload.get("paths",[]):
-            content,_=read_source(root,path)
-            add(path,content,"excerpts")
+            content,digest=read_source(root,path)
+            add(path,content,"excerpts",digest)
         if payload.get("queries"):
             for match in query(root,{"text":payload["queries"]},skipped=skipped):
-                add(match["path"],f'{match["start_line"]}: {match["content"]}',"excerpts")
+                add(match["path"],f'{match["start_line"]}: {match["content"]}',"excerpts",match["sha256"])
         return data
