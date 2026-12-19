@@ -50,7 +50,8 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
     changes = ChangeService(registry, ledger, locks, backend, profiles)
     jobs = JobService(registry, ledger, locks, state / "jobs", execution, changes)
     checkpoints = CheckpointService(registry, ledger, locks, memory_targets)
-    return Router(ContextService(registry, locks), execution, changes, git=git, jobs=jobs, checkpoints=checkpoints)
+    return Router(ContextService(registry, locks), execution, changes, git=git, jobs=jobs, checkpoints=checkpoints,
+                  artifact_store=backend.store, registry=registry)
 
 
 def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None):
