@@ -1,0 +1,4 @@
+# M1 compatibility baseline
+PR #6 push and pull_request CI passed and merged at debae2e79e18172d7b0c7b97473edee663818072.
+Legacy connector smoke observations: ping returned MCP VPS connection OK; test_execution returned exit_code 0 and numeric output; system_status returned CPU, load, memory and disk fields. Resource snapshot: 1 CPU, MemTotal 1676364 kB, MemAvailable 1181068 kB, disk free 27.64 GiB. No source or service changes. These are connector-level observations, not raw MCP wire compatibility.
+Legacy interface remains separate. V2 contract implementation and CI foundation complete; actual comparison against v2 cannot occur before v2 exists. Allow isolated M2 development with compatibility gate explicitly deferred to side-by-side testing, not waived. No production replacement until all gates pass. M0 current source/config and live security baseline remain open. Record actual legacy wire schemas and compare harmless fixtures before migration.
