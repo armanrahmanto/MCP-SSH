@@ -44,7 +44,7 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
                   ChangeService(registry, ledger, locks, backend, profiles), git=git)
 
 
-def create_server(principal, workspaces, profiles, state_directory, delegated_root):
+def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None):
     """Principal and workspace configuration must come from trusted host."""
     if not principal:
         raise ValueError("authenticated principal required")
