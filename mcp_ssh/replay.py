@@ -22,6 +22,7 @@ class ReplayLedger:
         self.path = root/"replay.sqlite3"
         with closing(self.connect()) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS requests (principal TEXT, workspace TEXT, id TEXT, digest TEXT NOT NULL, response TEXT, PRIMARY KEY(principal,workspace,id))")
+            db.execute("CREATE TABLE IF NOT EXISTS validation_evidence (principal TEXT, workspace TEXT, revision TEXT, PRIMARY KEY(principal,workspace,revision))")
     def connect(self):
         return sqlite3.connect(self.path, timeout=5)
     def reserve(self, principal, tool, request):
@@ -50,3 +51,17 @@ class ReplayLedger:
             cur = db.execute("UPDATE requests SET response=? WHERE principal=? AND workspace=? AND id=? AND digest=? AND response IS NULL",(body,*key,digest))
             if cur.rowcount != 1:
                 raise ReplayConflict("no matching pending reservation")
+
+            if tool == "validate" and response.get("status") == "ok" and response.get("revision"):
+                from .response_data import validate_action_response
+                validate_action_response(tool, request["action"], response)
+                db.execute("INSERT OR IGNORE INTO validation_evidence VALUES (?,?,?)",
+                           (principal, request["workspace_id"], response["revision"]))
+
+    def validated(self, principal, workspace, revision):
+        if not revision:
+            return False
+        with closing(self.connect()) as db:
+            return db.execute(
+                "SELECT 1 FROM validation_evidence WHERE principal=? AND workspace=? AND revision=?",
+                (principal, workspace, revision)).fetchone() is not None
