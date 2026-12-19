@@ -24,6 +24,6 @@ trap cleanup EXIT
 mount -t tmpfs -o "size=128M,nr_inodes=4096,mode=0700,uid=$uid,gid=$gid,nodev,nosuid" tmpfs "$volume"
 systemd-run --unit="$(basename "$volume")" --wait --pipe --collect \
     --uid="$uid" --gid="$gid" --working-directory="$repo" \
-    --property="Delegate=cpu memory pids" --property=NoNewPrivileges=yes \
+    --property="Delegate=cpu memory pids" --property=DelegateSubgroup=tunnel --property=NoNewPrivileges=yes \
     --property=UMask=0077 --property=RuntimeMaxSec=180 \
     "$python" -B -m scripts.runtime_gate "$volume"

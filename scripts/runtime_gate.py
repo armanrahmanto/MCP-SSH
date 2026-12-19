@@ -7,26 +7,17 @@ from pathlib import Path
 
 from mcp_ssh.command_policy import CommandPolicy
 from mcp_ssh.disk_guard import check_volume
+from mcp_ssh.delegation import prepare_service_cgroup
 from mcp_ssh.registry import Workspace
 from mcp_ssh.service import compose
 
 
 def delegate():
-    if os.getuid() == 0:
-        raise PermissionError("non-root test required")
     line = next(x for x in Path("/proc/self/cgroup").read_text().splitlines() if x.startswith("0::"))
-    root = Path("/sys/fs/cgroup") / line[3:].lstrip("/")
-    if not root.name.startswith("mcp-ssh-v2-runtime-") or not root.name.endswith(".service"):
+    current = Path("/sys/fs/cgroup") / line[3:].lstrip("/")
+    if not current.parent.name.startswith("mcp-ssh-v2-runtime-"):
         raise PermissionError("dedicated temporary systemd unit required")
-    if (root/"cgroup.procs").read_text().split() != [str(os.getpid())]:
-        raise RuntimeError("test unit contains other processes")
-    if not {"cpu", "memory", "pids"} <= set((root/"cgroup.controllers").read_text().split()):
-        raise RuntimeError("required cgroup controllers unavailable")
-    leaf = root/"runner"
-    leaf.mkdir()
-    (leaf/"cgroup.procs").write_text(str(os.getpid()))
-    (root/"cgroup.subtree_control").write_text("+cpu +memory +pids")
-    return root
+    return prepare_service_cgroup(current.parent/"mcp-ssh-steps")
 
 
 def workflow(volume, delegated):

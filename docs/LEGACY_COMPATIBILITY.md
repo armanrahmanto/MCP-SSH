@@ -24,3 +24,13 @@ Run as the existing unprivileged service account from a trusted release director
 }
 ```
 Optional remote targets use workspace keys with HTTPS `url`, `branch` and optional trusted executable `credential_helper`; do not put tokens in JSON. Without remote targets, use the GitHub connector for Git operations. The existing tunnel command must be verified before swapping it; preserve its identity, auth and transport. Do not enable production until host provisioning and runtime gates pass. Rollback by restoring the backed-up backend command/configuration; never change tunnel identity.
+
+## Existing service integration (owner-run, not activated)
+The host audit confirms the existing backend is Python STDIO, spawned by the tunnel's non-root service; no tunnel credentials were read. Current systemd supports DelegateSubgroup. Configure a service-specific drop-in (only at cutover):
+```ini
+[Service]
+Delegate=cpu memory pids
+DelegateSubgroup=tunnel
+```
+Retain existing user, ExecStart, authentication, hardening and tunnel ID. With this drop-in all tunnel processes stay in the tunnel leaf, while the v2 backend prepares a sibling `mcp-ssh-steps` cgroup under the same delegated service. The JSON delegated_root must be the absolute service cgroup path plus `/mcp-ssh-steps`. The existing STDIO backend entrypoint can be replaced by an administrator-owned launcher invoking the existing Python environment with `-B -m mcp_ssh --prepare-delegation /path/to/host.json` from an administrator-owned release directory. The flag requires the expected service subgroup and bounded dedicated workspace mounts; no fallback. Do not use an existing shared workspace filesystem directly; provide a persistent bounded mount per approved project and keep originals untouched. No credentials in release/config; use GitHub connector if remote publication is not provisioned.
+Before cutover: verify the updated transient-runtime helper with identical DelegateSubgroup topology, prepare the new release/host JSON and workspace mounts, backup the exact legacy entrypoint and existing service drop-ins, review scope and verify remaining M9/M10 gates. On rollback, stop/restart only the tunnel service after restoring the original entrypoint and removing only the new drop-in; daemon-reload required. Preserve existing tunnel identity and configuration. Refresh connector tools after either cutover or rollback. Do not run an automatic restart or replace files from MCP.
