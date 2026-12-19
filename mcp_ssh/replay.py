@@ -12,7 +12,10 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False)
 
 class ReplayLedger:
-    def __init__(self, directory):
+    def __init__(self, directory, *, max_requests=4096):
+        if type(max_requests) is not int or not 1 <= max_requests <= 4096:
+            raise ValueError("invalid ledger capacity")
+        self.max_requests = max_requests
         root = Path(directory).resolve(strict=True)
         if not root.is_dir() or root.stat().st_mode & 0o077:
             raise PermissionError("private ledger directory required")
@@ -33,6 +36,8 @@ class ReplayLedger:
                 if row[1] is None:
                     raise ReplayConflict("request pending or interrupted; reconcile before retry")
                 return json.loads(row[1])
+            if db.execute("SELECT COUNT(*) FROM requests").fetchone()[0] >= self.max_requests:
+                raise ReplayConflict("ledger capacity exhausted; operator required")
             db.execute("INSERT INTO requests VALUES (?,?,?,?,NULL)",(*key,digest))
         return None
     def finish(self, principal, tool, request, response):
