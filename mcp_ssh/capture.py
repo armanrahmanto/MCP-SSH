@@ -18,21 +18,22 @@ class LogCapture:
         buf.extend(chunk[:room])
         self.overflow[stream] |= len(chunk) > room
 
-    def finish(self):
+    def finish(self, *, interrupted=False):
         previews, artifacts = [], []
         truncated = log_error = False
         for i, buf in enumerate(self.buffers):
             # Never emit an incomplete secret at a capture boundary.
             # Conservatively suppress the entire overflowing stream.
-            body = ("[output exceeded capture limit; suppressed]" if self.overflow[i]
+            suppressed = self.overflow[i] or (interrupted and bool(buf))
+            body = ("[incomplete output; suppressed]" if suppressed
                     else redact(buf.decode("utf-8", "replace"), self.secrets))
             raw = body.encode("utf-8")
             previews.append(raw[:self.preview].decode("utf-8", "ignore"))
-            truncated |= self.overflow[i] or len(raw) > self.preview
+            truncated |= suppressed or len(raw) > self.preview
             if self.store is not None and buf:
                 try:
                     item = self.store.save(self.principal, self.workspace, raw,
-                                           truncated=self.overflow[i])
+                                           truncated=suppressed)
                     item["kind"] = "stdout" if i == 0 else "stderr"
                     artifacts.append(item)
                     truncated |= item["truncated"]

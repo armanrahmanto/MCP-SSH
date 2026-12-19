@@ -141,6 +141,30 @@
         "matches"
       ],
       "additionalProperties": false
+    },
+    "artifact": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "next_offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "source_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "content",
+        "next_offset",
+        "source_truncated"
+      ],
+      "additionalProperties": false
     }
   },
   "patch": {

@@ -29,13 +29,11 @@ class ArtifactStore:
     def save(self, principal, workspace, raw, *, secrets=(), truncated=False):
         if not principal or not workspace or not isinstance(raw, bytes):
             raise ValueError("invalid artifact")
-        # Redact before persistence; discard incomplete trailing data on overflow.
-        if len(raw) > self.max_log:
-            raw = raw[:self.max_log]
-            truncated = True
+        # Redact before clipping so a complete secret cannot be split by the limit.
+        truncated |= len(raw) > self.max_log
         body = redact(raw.decode("utf-8", "replace"), secrets).encode()
         if len(body) > self.max_log:
-            body = body[:self.max_log]
+            body = body[:self.max_log].decode("utf-8", "ignore").encode("utf-8")
             truncated = True
         key = uuid4().hex
         with self.connect() as db:

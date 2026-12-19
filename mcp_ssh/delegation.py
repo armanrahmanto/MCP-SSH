@@ -22,5 +22,7 @@ def prepare_service_cgroup(expected):
     target.mkdir(exist_ok=True)
     if (target/"cgroup.procs").read_text().strip() or not required <= set((target/"cgroup.controllers").read_text().split()):
         raise ResourceUnavailable("step subtree unavailable")
+    if any(path.is_dir() for path in target.iterdir()):
+        raise ResourceUnavailable("existing step cgroups; stop service and reconcile before restart")
     (target/"cgroup.subtree_control").write_text("+cpu +memory +pids")
     return target

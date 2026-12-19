@@ -113,7 +113,7 @@ class BubblewrapBackend:
                         pass
                     proc.wait()
             code = proc.returncode
-        stdout, stderr, truncated, artifacts, log_error = capture.finish()
+        stdout, stderr, truncated, artifacts, log_error = capture.finish(interrupted=timed_out or cancelled or code < 0)
         return StepResult("cancelled" if cancelled else "timeout" if timed_out else "ok" if code == 0 else "failed",
                           None if cancelled or timed_out else code, int((time.monotonic()-start)*1000),
                           stdout, stderr, truncated, artifacts, log_error)

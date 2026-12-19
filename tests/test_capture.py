@@ -32,3 +32,14 @@ class CaptureTests(unittest.TestCase):
             c = LogCapture(store,"p","w")
             c.feed(0,b"hello")
             self.assertTrue(c.finish()[-1])
+    def test_interrupted_secret(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = ArtifactStore(root)
+            c = LogCapture(store,"p","w",("secret123",))
+            c.feed(0,b"secret")
+            out,_,truncated,items,error = c.finish(interrupted=True)
+            self.assertTrue(truncated)
+            self.assertFalse(error)
+            self.assertNotIn("secret",out)
+            self.assertTrue(items[0]["truncated"])
+            self.assertNotIn(b"secret",store.read("p","w",items[0]["id"])[0])
