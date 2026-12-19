@@ -50,3 +50,22 @@ class ReplayLedger:
             cur = db.execute("UPDATE requests SET response=? WHERE principal=? AND workspace=? AND id=? AND digest=? AND response IS NULL",(body,*key,digest))
             if cur.rowcount != 1:
                 raise ReplayConflict("no matching pending reservation")
+
+    def validated(self, principal, workspace, revision):
+        """Only completed successful validation of the exact revision qualifies."""
+        if not revision:
+            return False
+        with closing(self.connect()) as db:
+            rows = db.execute(
+                "SELECT response FROM requests WHERE principal=? AND workspace=? AND response IS NOT NULL",
+                (principal, workspace))
+            for (body,) in rows:
+                result = json.loads(body)
+                if (result.get("revision") == revision
+                        and result.get("status") == "ok"
+                        and result.get("summary") == "ok"
+                        and result.get("data", {}).get("steps")):
+                    # Tool identity must be persisted separately before this
+                    # response can authorize publication.
+                    continue
+        return False
