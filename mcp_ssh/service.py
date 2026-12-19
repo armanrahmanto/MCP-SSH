@@ -9,9 +9,10 @@ from .context import ContextService
 from .dispatcher import Dispatcher
 from .changes import ChangeService
 from .router import Router, build_mcp
+from .git_service import GitService
 
 
-def compose(workspaces, profiles, state_directory, delegated_root):
+def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None):
     if os.getuid() == 0:
         raise PermissionError("non-root service required")
     registry = Registry(workspaces)
@@ -33,13 +34,19 @@ def compose(workspaces, profiles, state_directory, delegated_root):
     ledger = ReplayLedger(state / "ledger")
     backend = BackendFactory(artifact_directory=state / "artifacts",
                              lock_directory=locks, delegated_root=delegated)
+    if (git_adapter_factory is None) != (validated is None):
+        raise ValueError("Git requires both trusted adapter and validation evidence")
+    git = None
+    if git_adapter_factory is not None:
+        git = GitService(registry, ledger, locks, git_adapter_factory, validated)
     return Router(ContextService(registry, locks),
                   Dispatcher(registry, ledger, locks, backend),
-                  ChangeService(registry, ledger, locks, backend, profiles))
+                  ChangeService(registry, ledger, locks, backend, profiles), git=git)
 
 
-def create_server(principal, workspaces, profiles, state_directory, delegated_root):
+def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None):
     """Principal and workspace configuration must come from trusted host."""
     if not principal:
         raise ValueError("authenticated principal required")
-    return build_mcp(compose(workspaces, profiles, state_directory, delegated_root), principal)
+    return build_mcp(compose(workspaces, profiles, state_directory, delegated_root,
+                             git_adapter_factory=git_adapter_factory, validated=validated), principal)
