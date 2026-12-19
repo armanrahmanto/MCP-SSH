@@ -35,7 +35,7 @@ for spec in pilot:1024 state:256; do
     image="$data/$name.img"
     (umask 077; set -o noclobber; : > "$image")
     fallocate -l "${size}M" "$image"
-    mkfs.ext4 -q -F "$image"
+    mkfs.ext4 -q -F -E nodiscard "$image"
     mkdir "$data/$name"
     mount -o loop,nodev,nosuid "$image" "$data/$name"
     mountpoint -q "$data/$name"
