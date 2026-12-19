@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from .batch import StepResult
 from .capture import LogCapture
+from .disk_guard import execution_lock, check_volume
 from .resources import CgroupGuard, ResourceUnavailable
 from threading import BoundedSemaphore
 
@@ -16,7 +17,7 @@ class SandboxUnavailable(RuntimeError):
     pass
 
 class BubblewrapBackend:
-    def __init__(self, workspace, *, executable="/usr/bin/bwrap", output_limit=4096, delegated_root=None, artifact_store=None, principal=None, workspace_id=None, secrets=()):
+    def __init__(self, workspace, *, executable="/usr/bin/bwrap", output_limit=4096, delegated_root=None, artifact_store=None, principal=None, workspace_id=None, secrets=(), lock_directory=None):
         self.root = Path(workspace).resolve(strict=True)
         self.executable = Path(executable)
         if not self.root.is_dir() or self.root == Path("/") or not self.executable.is_absolute() or not self.executable.is_file() or not os.access(self.executable, os.X_OK):
@@ -29,6 +30,7 @@ class BubblewrapBackend:
         self.principal = principal
         self.workspace_id = workspace_id
         self.secrets = tuple(secrets)
+        self.lock_directory = lock_directory
 
     def command(self, argv, cwd):
         target = (self.root / cwd).resolve(strict=True)
@@ -52,11 +54,15 @@ class BubblewrapBackend:
             raise ValueError("invalid timeout")
         if self.delegated_root is None:
             raise ResourceUnavailable("delegated cgroup required")
+        if self.lock_directory is None:
+            raise ResourceUnavailable("shared lock directory required")
         if not _SLOTS.acquire(blocking=False):
             raise ResourceUnavailable("execution slot busy")
         try:
-            with CgroupGuard(self.delegated_root) as guard:
-                return self._capture(guard.launcher_args(self.command(argv, cwd)), timeout_s)
+            with execution_lock(self.lock_directory):
+                check_volume(self.root)
+                with CgroupGuard(self.delegated_root) as guard:
+                    return self._capture(guard.launcher_args(self.command(argv, cwd)), timeout_s)
         finally:
             _SLOTS.release()
 
