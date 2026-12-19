@@ -1,4 +1,19 @@
 # Agent operating rules
-Read ARCHITECTURE.md and PROJECT_STATE.md before work. Preserve approved design; no scope creep or repeated completed work. Work in small coherent units, prefer batch tools and concise outputs; use Instant where practical, escalate only when necessary. Update checkpoint with verified evidence after each unit. If context becomes inconsistent, stop edits and prepare handoff.
-Owner authorizes agent to merge its own MCP-SSH changes without manual owner intervention. Use branch/PR, review actual diff and required CI/test results, merge only verified head; never bypass protections. Documentation-only baseline may merge after content review if no CI exists. Authorization is scoped to this repository, not other repositories or live services.
-Never publish secrets, VPS private configuration, credentials or unsanitized source. No root escalation, live trading/exchange changes, unrelated service changes or destructive git operations. Production deployment only after M11 gates. Report blockers and unverified claims explicitly.
+
+## Primary objective
+Optimize coding execution with Instant effort: fewer tool calls, less context, reliable results and low VPS overhead. Build a minimum usable MCP-SSH, not an enterprise platform. No extra LLM, Codex or Cloud Work dependency. Preserve approved architecture and existing correct behavior.
+
+## Scope and priorities
+Read ARCHITECTURE.md and PROJECT_STATE.md before work. The current priority is execution efficiency. Finish essential batch execution checks, then implement workspace inspection and multi-file reads/search, atomic multi-file edits with compile/test, and reviewed Git publication. Reuse existing MCP Memory rather than duplicating it. Keep persistent jobs minimal and defer optional recovery interfaces, elaborate indexing, extra abstractions and speculative features unless a demonstrated blocker requires them.
+Use the simplest adequate implementation. Prefer ordinary bounded search over a new index/database until measured need. Evaluate expensive full-workspace hashing and resource configuration against actual workloads; do not weaken isolation or stale-write protection merely to improve speed. Do not expand scope or rewrite working components without a concrete reason. Record deferred items in the existing checkpoint, not a new subsystem.
+
+## Execution and testing
+Group related changes into one coherent functional PR; avoid micro-PRs, repetitive audits and documentation for every submodule. Batch independent tool operations and keep outputs concise. Use Instant where practical; escalate only when necessary. Continue within available authority and context without asking the owner to approve routine steps.
+Test actual success, failure/timeout, workspace isolation, stale or unintended edits, and truthful compile/test/Git results. Prefer representative end-to-end tests plus targeted regression tests for concrete risks. Do not multiply tests for speculative edge cases. Preserve existing useful tests and required safety gates; skipped runtime tests are not evidence of runtime success. If a prerequisite is unavailable, record the blocker and continue independent useful work rather than repeatedly auditing it.
+Measure legacy versus v2 on the same coding task: tool calls, response bytes, completion, manual intervention, elapsed time and VPS resources. Three calls is an illustrative target, not a reason to bypass review. No efficiency claims without measurements.
+
+## Continuity and authority
+Update PROJECT_STATE.md with verified results, blockers and next action after each coherent unit. If context becomes inconsistent, stop edits and prepare handoff. Owner authorizes agent to merge its own MCP-SSH changes without manual owner intervention. Use branch/PR, review actual diff and required CI/test results, merge only verified head; never bypass protections. Documentation-only baseline may merge after content review if no CI exists. Authorization is scoped to this repository, not other repositories or live services.
+
+## Non-negotiable safety
+Never publish secrets, VPS private configuration, credentials or unsanitized source. No root escalation, live trading/exchange changes, unrelated service changes or destructive git operations. Maintain non-root execution, workspace authorization and isolation, bounded execution, truthful failure reporting and explicit reviewed publication. Production deployment only after M11 gates. Report blockers and unverified claims explicitly.
