@@ -13,6 +13,8 @@ class StepResult:
     stdout: str = ""
     stderr: str = ""
     truncated: bool = False
+    artifacts: tuple = ()
+    log_error: bool = False
 
 class IsolatedBackend(Protocol):
     def run(self, argv: tuple[str, ...], cwd: str, timeout_s: float) -> StepResult: ...
@@ -39,6 +41,6 @@ def run_batch(request, policy: CommandPolicy, backend: IsolatedBackend, *, deadl
             result = backend.run(argv, step.get("cwd", "."), min(step.get("timeout_s", 120), remaining))
             if result.status not in {"ok", "failed", "timeout", "cancelled"} or (result.status == "ok") != (result.exit_code == 0):
                 raise ContractError("inconsistent backend result")
-        failed |= result.status != "ok"
+        failed |= result.status != "ok" or result.log_error
         results.append(result)
     return ("failed" if failed else "ok"), results
