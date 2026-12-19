@@ -10,7 +10,7 @@ from .batch import run_batch
 def apply_edits(root,req,policy,backend,profiles):
     validate_request("patch",req)
     root=Path(root).resolve(strict=True)
-    if snapshot(root)!=req["expected_revision"]:
+    if req["action"]!="dry_run" and snapshot(root)!=req["expected_revision"]:
         return {"status":"conflict","changed_paths":[],"rollback":"not_needed"}
     payload=req["payload"]
     edits=payload.get("edits")
@@ -28,7 +28,7 @@ def apply_edits(root,req,policy,backend,profiles):
     for name,value in edits.items():
         path=root/name
         parts=Path(name).parts
-        if not parts or Path(name).is_absolute() or any(p in (".git","..") or p.startswith(".env") for p in parts):
+        if not parts or str(Path(name))!=name or Path(name).is_absolute() or any(p in (".git","..") or p.startswith(".env") for p in parts):
             raise ContractError("protected path")
         if path.parent.resolve(strict=True)!=path.parent or path.is_symlink():
             raise ContractError("symlink path")
