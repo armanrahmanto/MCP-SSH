@@ -28,7 +28,7 @@ class GitWorkflow:
             git.branch(name)
             return response("ok","ok",head=git.head())
         remote=git.remote_head()
-        diff=git.review_diff()
+        diff=git.review_diff(remote)
         if not isinstance(diff,str) or len(diff.encode())>12000 or redact(diff)!=diff:
             return response("failed","DIFF_UNAVAILABLE")
         if snapshot(root)!=revision:
@@ -44,6 +44,10 @@ class GitWorkflow:
             return response("denied","VALIDATION_REQUIRED")
         if action in ("push","publish") and payload["expected_remote_head"]!=remote:
             return response("conflict","STALE_REMOTE")
+        if action=="publish" and head!=remote:
+            return response("conflict","PUBLISH_REQUIRES_REMOTE_BASE")
+        if action=="push" and git.review_diff():
+            return response("conflict","DIRTY_WORKTREE")
         committed=False
         if action in ("commit","publish"):
             if not diff:
@@ -54,11 +58,13 @@ class GitWorkflow:
                 return response("failed","COMMIT_UNVERIFIED")
             head=new_head
             committed=True
+            if action=="publish" and (git.review_diff(remote)!=diff or git.review_diff()):
+                return response("partial","COMMIT_DIFF_CHANGED",head=head,committed=True,pushed=False)
         if action in ("push","publish"):
             try:
                 # Adapter must use ordinary fast-forward push with atomic remote
                 # expectation enforcement; no force or arbitrary remote URLs.
-                git.push(expected_remote=remote,expected_head=head)
+                git.push(expected_remote=remote,expected_head=head,expected_diff=diff)
                 if git.remote_head()!=head:
                     raise RuntimeError("push not verified")
             except Exception:
