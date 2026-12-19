@@ -1,0 +1,84 @@
+"""Patch and validation service using existing registry, lock, ledger and batch."""
+import hashlib
+from pathlib import Path
+from .contracts import validate_request,ContractError
+from .response_data import validate_action_response
+from .disk_guard import execution_lock
+from .revision import snapshot
+from .patch import apply_edits
+from .batch import run_batch
+from .replay import ReplayConflict
+from .artifacts import redact
+from .resources import ResourceUnavailable
+
+class ChangeService:
+    def __init__(self,registry,ledger,lock_root,backend_factory,profiles):
+        self.registry,self.ledger=registry,ledger
+        self.lock_root=Path(lock_root).resolve(strict=True)
+        self.backend_factory,self.profiles=backend_factory,profiles
+    def run(self,principal,tool,req):
+        validate_request(tool,req)
+        if tool not in ("patch","validate"):
+            raise ContractError("unsupported tool")
+        result=dict(version="1.0",request_id=req["request_id"],status="failed",revision=None,
+                    summary="failed",diagnostics=[],artifacts=[],truncated=False,next_action=None,data={},cursor=None)
+        def finish(status,code,data=None,revision=None):
+            result.update(status=status,summary=code,revision=revision,data=data or {})
+            validate_action_response(tool,req["action"],result)
+            return result
+        try:
+            workspace=self.registry.authorize(principal,req["workspace_id"])
+            root=workspace.root
+            if self.lock_root.is_relative_to(root) or root.is_relative_to(self.lock_root):
+                raise PermissionError("overlapping state")
+            lock=self.lock_root/hashlib.sha256(str(root).encode()).hexdigest()
+            lock.mkdir(mode=0o700,exist_ok=True)
+            with execution_lock(lock):
+                dry=req["action"]=="dry_run"
+                if not dry:
+                    previous=self.ledger.reserve(principal,tool,req)
+                    if previous is not None:
+                        validate_action_response(tool,req["action"],previous)
+                        return previous
+                try:
+                    rev=snapshot(root)
+                    profiles=self.profiles.get(req["workspace_id"],{})
+                    payload=req["payload"]
+                    if not dry and rev!=req["expected_revision"]:
+                        finish("conflict","STALE_REVISION",revision=rev)
+                    elif tool=="validate" and payload.get("mode","sync")!="sync":
+                        finish("failed","ASYNC_UNAVAILABLE",revision=rev)
+                    else:
+                        backend=None if dry else self.backend_factory(principal,req["workspace_id"],workspace)
+                        if tool=="patch":
+                            change=apply_edits(root,req,workspace.policy,backend,profiles)
+                            status=change["status"]
+                            data={k:change[k] for k in ("changed_paths","rollback")}
+                            steps=change.get("steps",[])
+                        else:
+                            execution=dict(req,action="run",payload={"steps":profiles[payload["profile"]]})
+                            status,steps=run_batch(execution,workspace.policy,backend)
+                            data={"steps":[]}
+                        for i,s in enumerate(steps):
+                            out,err=(redact(v).encode()[:512].decode("utf-8","ignore") for v in (s.stdout,s.stderr))
+                            cut=s.truncated or out!=s.stdout or err!=s.stderr
+                            result["artifacts"].extend({k:a[k] for k in ("id","kind","size_bytes")} for a in s.artifacts)
+                            if tool=="validate":
+                                data["steps"].append(dict(index=i,status=s.status,exit_code=s.exit_code,duration_ms=s.duration_ms,stdout=out,stderr=err,truncated=cut))
+                            elif s.status!="ok":
+                                result["diagnostics"].append(dict(code="STEP_FAILED",message=(err or out or s.status),severity="error"))
+                            if cut:
+                                result["diagnostics"].append(dict(code="OUTPUT_LIMIT",message=f"Step {i} output shortened",severity="warning"))
+                        finish(status,"ok" if status=="ok" else "CHANGE_FAILED",data,snapshot(root))
+                except Exception:
+                    # Unknown side effects: leave reservation pending.
+                    return finish("failed","RECONCILIATION_REQUIRED")
+                if not dry:
+                    self.ledger.finish(principal,tool,req,result)
+                return result
+        except PermissionError:
+            return finish("denied","DENIED")
+        except ReplayConflict:
+            return finish("conflict","REPLAY_CONFLICT")
+        except (OSError,ResourceUnavailable,ValueError):
+            return finish("failed","CHANGE_UNAVAILABLE")
