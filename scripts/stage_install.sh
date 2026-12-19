@@ -44,6 +44,8 @@ for spec in pilot:1024 state:256; do
     chmod 0700 "$data/$name"
 done
 # Synthetic coding fixture only. No existing repositories are copied or altered.
+printf '# Pilot rules\nSynthetic fixture; no production changes.\n' > "$data/pilot/AGENTS.md"
+printf '# Pilot state\nFix add() and validate with unittest.\n' > "$data/pilot/PROJECT_STATE.md"
 printf 'def add(a, b):\n    return a - b\n' > "$data/pilot/calc.py"
 cat > "$data/pilot/test_calc.py" <<'PY'
 import unittest
@@ -53,7 +55,8 @@ class TestCalc(unittest.TestCase):
     def test_add(self):
         self.assertEqual(add(2, 3), 5)
 PY
-chown "$uid:$gid" "$data/pilot/calc.py" "$data/pilot/test_calc.py"
+chown "$uid:$gid" "$data/pilot/AGENTS.md" "$data/pilot/PROJECT_STATE.md" \
+    "$data/pilot/calc.py" "$data/pilot/test_calc.py"
 for unit in mcp-ssh-v2-stage mcp-tunnel; do
     cat > "$release/$unit.json" <<JSON
 {
