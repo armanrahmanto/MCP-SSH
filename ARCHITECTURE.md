@@ -1,0 +1,32 @@
+# MCP-SSH v2 — design baseline 1.0
+Approved direction: optimize coding with Instant effort through deterministic server-side execution, not model changes. No additional LLM, Codex or Cloud Work dependency. Universal project support; MCP Memory remains separate.
+## Architecture
+MCP transport -> typed tool router -> authorization and workspace registry -> execution/inspection/patch/git/job services -> bounded result envelope and audit ledger. Use existing transport where compatible; implementation language and dependencies finalized after M0 audit. Keep legacy endpoint available through migration.
+## Tool contracts
+All mutations require workspace ID, request ID (idempotency key), expected revision where applicable. Responses: status, request ID, revision, concise summary, diagnostics, artifact handles, truncation flag and next action. Explicit errors, never report success on partial failure.
+- workspace: register/clone approved repositories, inspect status, load project rules, report revision.
+- inspect: multi-file ranges, symbol/reference search, dependency hints; bounded output and pagination, no silent omission.
+- patch: unified diff or structured edits, expected file hashes, dry run, atomic transaction, optional validation pipeline; reject stale edits; rollback only transaction-owned changes.
+- execute: ordered argv steps, per-step timeout, fail-fast by default, bounded stdout/stderr; no shell interpolation by default.
+- validate: configured compile/lint/test pipelines, machine-readable failures and full log handles.
+- git: status/diff/branch/commit/push; explicit publish action, expected head, no force push, no implicit merge outside authorized policy.
+- job: start/status/result/cancel for long-running tasks; durable state, process group cancellation, bounded concurrency.
+- checkpoint: persist task progress, revision, evidence and next step; optional MCP Memory integration with explicit project identity and failure reporting.
+## Workflow
+Inspect workspace and AGENTS -> patch and validate -> review diff and publish. Aim for three calls on routine small changes, not a hard cap. Never skip verification to meet target. Batch independent operations; server handles deterministic loops. Return relevant excerpts and diagnostics rather than entire logs; configurable byte limits and continuation handles.
+## Security and reliability
+Non-root dedicated identity; per-project authorization; canonical path containment including symlink and traversal checks; isolate workspaces and concurrent writers; command policy and OS-level sandbox/resource limits; no unrestricted shell or secret access. Redact credentials from outputs, logs and public repo. Do not touch live trading/exchange or unrelated services. Restrict network and credentials by workspace. Test malicious paths, command arguments, races, timeout, cancellation, restart recovery and replay. Never expose deployment secrets. Keep existing MCP service intact until validated side-by-side deployment and rollback plan.
+## Milestones and gates
+M0 audit deployed source, tools, permissions, transport, resource baseline (read-only; sanitize before publishing).
+M1 freeze versioned schemas, threat model and compatibility tests.
+M2 batch execution with fail-fast, timeout and resource tests.
+M3 smart context/indexing with accuracy and output limits.
+M4 atomic patch with stale revision, rollback and concurrency tests.
+M5 compiler/test pipeline with real exit status and diagnostic extraction.
+M6 git workflow with authorization and expected-head tests.
+M7 persistent jobs with cancellation/restart tests.
+M8 MCP Memory integration with isolation and failure recovery.
+M9 security audit and regression suite.
+M10 benchmark legacy vs v2 on identical coding tasks: calls, bytes, completion rate, manual intervention, time, VPS CPU/RAM; target 12 to 3 calls for illustrative routine task, not measured or guaranteed.
+M11 side-by-side deployment, smoke tests, migration and rollback; no production replacement before gates pass.
+Each milestone requires tests, evidence, checkpoint and review before merge. No claim of measured improvement until benchmark.
