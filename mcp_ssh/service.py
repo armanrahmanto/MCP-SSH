@@ -12,9 +12,10 @@ from .router import Router, build_mcp
 from .git_service import GitService
 from .trusted_remote import remote_adapter_factory
 from .jobs import JobService
+from .checkpoints import CheckpointService
 
 
-def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None):
+def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None):
     if os.getuid() == 0:
         raise PermissionError("non-root service required")
     registry = Registry(workspaces)
@@ -48,13 +49,14 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
     execution = Dispatcher(registry, ledger, locks, backend)
     changes = ChangeService(registry, ledger, locks, backend, profiles)
     jobs = JobService(registry, ledger, locks, state / "jobs", execution, changes)
-    return Router(ContextService(registry, locks), execution, changes, git=git, jobs=jobs)
+    checkpoints = CheckpointService(registry, ledger, locks, memory_targets)
+    return Router(ContextService(registry, locks), execution, changes, git=git, jobs=jobs, checkpoints=checkpoints)
 
 
-def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None):
+def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None):
     """Principal and workspace configuration must come from trusted host."""
     if not principal:
         raise ValueError("authenticated principal required")
     return build_mcp(compose(workspaces, profiles, state_directory, delegated_root,
                              git_adapter_factory=git_adapter_factory, validated=validated,
-                             remote_targets=remote_targets), principal)
+                             remote_targets=remote_targets, memory_targets=memory_targets), principal)
