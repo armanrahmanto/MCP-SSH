@@ -602,6 +602,12 @@
             "interrupted"
           ]
         },
+        "result": {
+          "type": "object"
+        },
+        "result_json": {
+          "type": "string"
+        },
         "result_artifact": {
           "type": [
             "string",

@@ -11,6 +11,11 @@ class Router:
         action=request["action"]
         if (tool,action) in (("workspace","inspect"),("inspect","query")):
             result=self.context.run(principal,tool,request)
+        elif tool in ("execute","validate") and request["payload"].get("mode")=="async" and self.optional["job"] is not None:
+            job_request=dict(request,action="start",payload={"operation":tool,"payload":request["payload"]})
+            result=self.optional["job"].run(principal,"job",job_request)
+            job_id=result["data"].get("job_id")
+            result=dict(result,data={"job_id":job_id} if job_id else {})
         elif tool=="execute":
             result=self.execution.execute(principal,request)
         elif tool in ("patch","validate"):

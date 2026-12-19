@@ -1,9 +1,12 @@
 """Deterministic batch orchestration. No direct host subprocess fallback."""
 from dataclasses import dataclass
+from contextvars import ContextVar
 from time import monotonic
 from typing import Protocol
 from .command_policy import CommandPolicy
 from .contracts import validate_request, ContractError
+
+CANCEL_EVENT = ContextVar("cancel_event", default=None)
 
 @dataclass(frozen=True)
 class StepResult:
@@ -32,15 +35,22 @@ def run_batch(request, policy: CommandPolicy, backend: IsolatedBackend, *, deadl
     commands = [policy.check(step["argv"]) for step in steps]
     end = clock() + deadline_s
     failed = False
+    cancelled = False
+    event = CANCEL_EVENT.get()
     results = []
     for i, (step, argv) in enumerate(zip(steps, commands)):
         remaining = end - clock()
-        if (failed and payload.get("fail_fast", True)) or remaining <= 0:
+        if cancelled:
+            result = StepResult("skipped", None, 0)
+        elif event is not None and event.is_set():
+            result = StepResult("cancelled", None, 0)
+        elif (failed and payload.get("fail_fast", True)) or remaining <= 0:
             result = StepResult("skipped", None, 0)
         else:
             result = backend.run(argv, step.get("cwd", "."), min(step.get("timeout_s", 120), remaining))
             if result.status not in {"ok", "failed", "timeout", "cancelled"} or (result.status == "ok") != (result.exit_code == 0):
                 raise ContractError("inconsistent backend result")
+        cancelled |= result.status == "cancelled"
         failed |= result.status != "ok" or result.log_error
         results.append(result)
     return ("failed" if failed else "ok"), results

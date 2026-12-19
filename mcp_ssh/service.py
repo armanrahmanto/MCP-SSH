@@ -11,6 +11,7 @@ from .changes import ChangeService
 from .router import Router, build_mcp
 from .git_service import GitService
 from .trusted_remote import remote_adapter_factory
+from .jobs import JobService
 
 
 def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None):
@@ -26,7 +27,7 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
         for path in (state, delegated):
             if path.is_relative_to(root) or root.is_relative_to(path):
                 raise ValueError("workspace overlaps service state")
-    for name in ("locks", "ledger", "artifacts"):
+    for name in ("locks", "ledger", "artifacts", "jobs"):
         path = state / name
         path.mkdir(mode=0o700, exist_ok=True)
         if path.is_symlink() or not path.is_dir() or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
@@ -44,9 +45,10 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
     git = None
     if git_adapter_factory is not None:
         git = GitService(registry, ledger, locks, git_adapter_factory, validated or ledger.validated)
-    return Router(ContextService(registry, locks),
-                  Dispatcher(registry, ledger, locks, backend),
-                  ChangeService(registry, ledger, locks, backend, profiles), git=git)
+    execution = Dispatcher(registry, ledger, locks, backend)
+    changes = ChangeService(registry, ledger, locks, backend, profiles)
+    jobs = JobService(registry, ledger, locks, state / "jobs", execution, changes)
+    return Router(ContextService(registry, locks), execution, changes, git=git, jobs=jobs)
 
 
 def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None):

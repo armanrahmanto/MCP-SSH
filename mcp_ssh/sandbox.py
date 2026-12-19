@@ -5,7 +5,7 @@ import signal
 import subprocess
 import time
 from pathlib import Path
-from .batch import StepResult
+from .batch import StepResult, CANCEL_EVENT
 from .capture import LogCapture
 from .disk_guard import execution_lock, check_volume
 from .resources import CgroupGuard, ResourceUnavailable
@@ -69,7 +69,10 @@ class BubblewrapBackend:
     def _capture(self, cmd, timeout_s):
         start = time.monotonic()
         capture = LogCapture(self.artifact_store, self.principal, self.workspace_id, self.secrets, self.output_limit)
-        timed_out = False
+        timed_out = cancelled = False
+        event = CANCEL_EVENT.get()
+        if event is not None and event.is_set():
+            return StepResult("cancelled", None, 0)
         with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               env={"PATH": "/usr/bin:/bin"}, start_new_session=True) as proc:
             try:
@@ -77,23 +80,33 @@ class BubblewrapBackend:
                     for i, stream in enumerate((proc.stdout, proc.stderr)):
                         sel.register(stream, selectors.EVENT_READ, i)
                     while sel.get_map():
+                        if event is not None and event.is_set():
+                            cancelled = True
+                            break
                         remaining = timeout_s - (time.monotonic() - start)
                         if remaining <= 0:
                             timed_out = True
                             break
-                        for key, _ in sel.select(remaining):
+                        for key, _ in sel.select(min(remaining, .1) if event is not None else remaining):
                             chunk = os.read(key.fd, 8192)
                             if not chunk:
                                 sel.unregister(key.fileobj)
                                 continue
                             capture.feed(key.data, chunk)
-                if not timed_out:
-                    try:
-                        proc.wait(timeout=max(0, timeout_s - (time.monotonic() - start)))
-                    except subprocess.TimeoutExpired:
+                while not timed_out and not cancelled and proc.poll() is None:
+                    if event is not None and event.is_set():
+                        cancelled = True
+                        break
+                    remaining = timeout_s - (time.monotonic() - start)
+                    if remaining <= 0:
                         timed_out = True
+                        break
+                    try:
+                        proc.wait(timeout=min(remaining, .1) if event is not None else remaining)
+                    except subprocess.TimeoutExpired:
+                        continue
             finally:
-                if timed_out or proc.poll() is None:
+                if cancelled or timed_out or proc.poll() is None:
                     try:
                         os.killpg(proc.pid, signal.SIGKILL)
                     except ProcessLookupError:
@@ -101,6 +114,6 @@ class BubblewrapBackend:
                     proc.wait()
             code = proc.returncode
         stdout, stderr, truncated, artifacts, log_error = capture.finish()
-        return StepResult("timeout" if timed_out else "ok" if code == 0 else "failed",
-                          None if timed_out else code, int((time.monotonic()-start)*1000),
+        return StepResult("cancelled" if cancelled else "timeout" if timed_out else "ok" if code == 0 else "failed",
+                          None if cancelled or timed_out else code, int((time.monotonic()-start)*1000),
                           stdout, stderr, truncated, artifacts, log_error)
