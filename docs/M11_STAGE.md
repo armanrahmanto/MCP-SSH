@@ -17,12 +17,16 @@ After preparation succeeds, owner reviews actual mount/registry/recovery evidenc
 Owner preflight on 1f80fdb passed actual crash/replay recovery, dedicated clone/context, all three boot mount units, backup preparation and unchanged legacy service. Agent independently verified mounted/enabled scope and active legacy service. Reboot persistence is configured, not tested by reboot. Proceed only for approved pilot + mcp-ssh scope. Sync the dedicated development copy to the latest reviewed main using the synchronized legacy development checkout, then use the following owner-run commands. No new tunnel, identity, auth, endpoint or unrelated services. This causes brief downtime for the existing MCP tunnel.
 ```bash
 # Run from the reviewed synchronized integration checkout as root.
+(
 set -e
 backup=/root/mcp-ssh-v2-rollback
 drop=/etc/systemd/system/mcp-tunnel.service.d/90-mcp-ssh-v2.conf
-test -f "$backup/launcher.py" && test -f "$backup/90-mcp-ssh-v2.conf"
-test ! -L /home/mcpdev/server.py && cmp /home/mcpdev/server.py "$backup/server.py"
-test ! -e "$drop" && test ! -L "$drop"
+test -f "$backup/launcher.py"
+test -f "$backup/90-mcp-ssh-v2.conf"
+test ! -L /home/mcpdev/server.py
+cmp /home/mcpdev/server.py "$backup/server.py"
+test ! -e "$drop"
+test ! -L "$drop"
 for name in pilot state mcp-ssh; do
     mountpoint -q "/var/lib/mcp-ssh-v2-stage/$name"
 done
@@ -33,9 +37,11 @@ install -o root -g root -m 0644 "$backup/90-mcp-ssh-v2.conf" "$drop"
 systemctl daemon-reload
 systemctl start mcp-tunnel.service
 systemctl is-active mcp-tunnel.service
+)
 ```
 Refresh the existing ChatGPT connector's tool discovery. Expected names: workspace, inspect, execute, patch, validate, git, job, checkpoint. Verify workspace/inspect for pilot and mcp-ssh, and unknown workspace denied. Check service status without publishing private configuration. If activation or refreshed tool smoke fails, immediately use rollback (same root shell; do not remove staging data):
 ```bash
+(
 set -e
 systemctl stop mcp-tunnel.service
 cp -a /root/mcp-ssh-v2-rollback/server.py /home/mcpdev/server.py
@@ -43,5 +49,6 @@ rm -f /etc/systemd/system/mcp-tunnel.service.d/90-mcp-ssh-v2.conf
 systemctl daemon-reload
 systemctl start mcp-tunnel.service
 systemctl is-active mcp-tunnel.service
+)
 ```
 Refresh the existing connector again. No automatic production restart by agent. Final acceptance requires verified connector tool discovery and authorized workspace smoke; report failure rather than assuming service active means MCP ready.
