@@ -342,6 +342,11 @@ def main():
     sub.add_parser("list")
     for name in ("status", "sync", "remove"):
         sub.add_parser(name).add_argument("id")
+    ensure=sub.add_parser("ensure")
+    ensure.add_argument("id")
+    ensure.add_argument("repo")
+    ensure.add_argument("branch")
+    ensure.add_argument("--size",type=int,default=1024)
     enable=sub.add_parser("enable-git")
     enable.add_argument("id")
     enable.add_argument("repo",metavar="OWNER/REPO")
@@ -372,6 +377,22 @@ def main():
                 add(config, args)
             elif args.action == "sync":
                 sync(config, args.id)
+            elif args.action == "ensure":
+                if args.id in PROTECTED:
+                    fail("Reserved baseline workspace")
+                if args.id not in config["workspaces"]:
+                    args.source = None
+                    add(config,args)
+                else:
+                    existing=config.get("remote_targets",{}).get(args.id)
+                    if existing and (existing.get("branch") != args.branch or existing.get("allow_push",True) or
+                            existing.get("url","").removesuffix(".git").lower() not in {
+                                url.removesuffix(".git").lower() for url in repo_urls(args.repo)+[f"ssh://git@github.com/{args.repo}.git"]}):
+                        fail("Existing Git authorization differs; owner must resolve")
+                    enable_git(config,args.id,args.repo,args.branch)
+                target=config.get("remote_targets",{}).get(args.id,{})
+                if target.get("branch") != args.branch or target.get("allow_push",True):
+                    fail("Workspace registered but pull-only Git access not verified; retry after authentication")
             elif args.action == "enable-git":
                 enable_git(config,args.id,args.repo,args.branch)
             else:
@@ -390,3 +411,4 @@ if __name__ == "__main__":
         main()
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         raise SystemExit(f"Workspace: {exc}")
+

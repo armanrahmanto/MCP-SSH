@@ -96,6 +96,86 @@
         "head"
       ],
       "additionalProperties": false
+    },
+    "catalog": {
+      "type": "object",
+      "properties": {
+        "workspaces": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "repo",
+              "branch",
+              "size"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "workspaces"
+      ],
+      "additionalProperties": false
+    },
+    "provision": {
+      "type": "object",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "not_requested",
+            "running",
+            "ready",
+            "failed",
+            "denied"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "provision_status": {
+      "type": "object",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "not_requested",
+            "running",
+            "ready",
+            "failed",
+            "denied"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
     }
   },
   "inspect": {

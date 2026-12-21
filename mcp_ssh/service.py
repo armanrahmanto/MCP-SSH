@@ -9,6 +9,7 @@ from .context import ContextService
 from .dispatcher import Dispatcher
 from .changes import ChangeService
 from .router import Router, build_mcp
+from .workspace_admin import WorkspaceAdmin
 from .git_service import GitService
 from .git_adapter import GitAdapter
 from .trusted_remote import remote_adapter_factory
@@ -52,7 +53,7 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
     jobs = JobService(registry, ledger, locks, state / "jobs", execution, changes)
     checkpoints = CheckpointService(registry, ledger, locks, memory_targets)
     return Router(ContextService(registry, locks), execution, changes, git=git, jobs=jobs, checkpoints=checkpoints,
-                  artifact_store=backend.store, registry=registry)
+                  artifact_store=backend.store, registry=registry, workspace_admin=WorkspaceAdmin())
 
 
 def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None):
@@ -62,3 +63,4 @@ def create_server(principal, workspaces, profiles, state_directory, delegated_ro
     return build_mcp(compose(workspaces, profiles, state_directory, delegated_root,
                              git_adapter_factory=git_adapter_factory, validated=validated,
                              remote_targets=remote_targets, memory_targets=memory_targets), principal)
+
