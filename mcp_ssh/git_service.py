@@ -29,6 +29,8 @@ class GitService:
             workspace = self.registry.authorize(principal, req["workspace_id"])
         except PermissionError:
             return envelope("denied", "DENIED")
+        if "git_read" not in workspace.policy.groups or "git" not in workspace.policy.executables:
+            return envelope("denied","GIT_NOT_AUTHORIZED")
         root = workspace.root
         if self.lock_root.is_relative_to(root) or root.is_relative_to(self.lock_root):
             return envelope("denied", "STATE_OVERLAP")

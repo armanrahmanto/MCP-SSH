@@ -213,7 +213,7 @@ def approved_target(repo, branch):
         except subprocess.CalledProcessError:
             pass
     try:
-        run("runuser","-u",USER,"--","env","GIT_TERMINAL_PROMPT=0","GIT_CONFIG_NOSYSTEM=1",
+        run("runuser","-u",USER,"--","env","-i","PATH=/usr/bin:/bin","HOME=/home/mcpdev","GIT_TERMINAL_PROMPT=0","GIT_CONFIG_NOSYSTEM=1",
             "GIT_CONFIG_GLOBAL=/dev/null","/usr/bin/git","-c","credential.helper=","ls-remote",
             "--exit-code","--refs",urls[1],f"refs/heads/{branch}",capture=True,cwd="/home/mcpdev")
         return dict(url=urls[1],branch=branch,allow_push=False)
@@ -221,20 +221,11 @@ def approved_target(repo, branch):
         return None
 
 
-def origin_repo(root):
-    remote=git_text("-C",root,"config","--local","--get","remote.origin.url")
-    match=re.fullmatch(r"(?:https://github\\.com/|git@github\\.com:|ssh://git@github\\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)",remote)
-    if not match:
-        fail("Expected a GitHub origin")
-    return match[1].removesuffix(".git")
-
-
-def enable_git(config, key, branch=None):
+def enable_git(config, key, repo, branch):
     root,image,_,drop=registered(config,key)
     verify_mount(root,image)
-    repo=origin_repo(root)
-    if branch is None:
-        branch=git_text("-C",root,"symbolic-ref","--short","HEAD")
+    # Repository and base branch are supplied by the owner, not trusted from the mutable checkout.
+    identity(root,repo)
     git("check-ref-format","--branch",branch,capture=True)
     target=approved_target(repo,branch)
     if target is None:
@@ -353,7 +344,8 @@ def main():
         sub.add_parser(name).add_argument("id")
     enable=sub.add_parser("enable-git")
     enable.add_argument("id")
-    enable.add_argument("--branch")
+    enable.add_argument("repo",metavar="OWNER/REPO")
+    enable.add_argument("branch")
     args = parser.parse_args()
     if os.geteuid() != 0:
         fail("Run workspace as root")
@@ -381,7 +373,7 @@ def main():
             elif args.action == "sync":
                 sync(config, args.id)
             elif args.action == "enable-git":
-                enable_git(config,args.id,args.branch)
+                enable_git(config,args.id,args.repo,args.branch)
             else:
                 if args.id in PROTECTED:
                     fail("Baseline workspace cannot be removed")
