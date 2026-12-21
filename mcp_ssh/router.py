@@ -3,15 +3,18 @@ from .contracts import SCHEMA, validate_request
 from .response_data import validate_action_response
 
 class Router:
-    def __init__(self,context,execution,changes,git=None,jobs=None,checkpoints=None,artifact_store=None,registry=None):
+    def __init__(self,context,execution,changes,git=None,jobs=None,checkpoints=None,artifact_store=None,registry=None,workspace_admin=None):
         self.context,self.execution,self.changes=context,execution,changes
         self.artifact_store,self.registry=artifact_store,registry
+        self.workspace_admin=workspace_admin
         self.optional={"git":git,"job":jobs,"checkpoint":checkpoints}
     def call(self,principal,tool,request):
         validate_request(tool,request)
         action=request["action"]
         if (tool,action) in (("workspace","inspect"),("inspect","query")):
             result=self.context.run(principal,tool,request)
+        elif tool=="workspace" and action in ("catalog","provision","provision_status") and self.workspace_admin is not None:
+            result=self.workspace_admin.run(principal,tool,request)
         elif (tool,action) == ("inspect","artifact"):
             result=self._artifact(principal,request)
         elif tool in ("execute","validate") and request["payload"].get("mode")=="async" and self.optional["job"] is not None:
@@ -71,7 +74,7 @@ def build_mcp(router,principal):
     # Keep the wire envelope and runtime validator unchanged. Publish the same
     # action-specific contract via tools/list instead of an untyped dictionary.
     descriptions = {
-        "workspace": "inspect: payload {paths?,queries?,include_rules?}; revision is a workspace snapshot, not Git HEAD. Registration/clone require operator provisioning.",
+        "workspace": "inspect: payload {paths?,queries?,include_rules?}; revision is a workspace snapshot, not Git HEAD. catalog: payload {} (workspace_id any); provision: payload {} (approved workspace_id, creates workspace and enables pull-only Git); provision_status: payload {} (same workspace_id, latest result). Owner must install admin socket and approve repository once.",
         "inspect": "query: payload {ranges?:[{path,start_line,end_line}],symbols?,text?,dependencies?,cursor?}; artifact: payload {id,offset?,limit?}.",
         "execute": "run: payload {steps:[{argv,cwd?,timeout_s?}],fail_fast?,mode?}; expected_revision required.",
         "patch": "apply/dry_run: payload {edits,expected_hashes,validation_profile?}; unified diff not implemented. expected_revision required for apply. Hashes map paths to SHA256 or null for absent files.",
@@ -104,3 +107,4 @@ def build_mcp(router,principal):
     for name in ("workspace","inspect","execute","patch","validate","git","job","checkpoint"):
         register(name)
     return server
+

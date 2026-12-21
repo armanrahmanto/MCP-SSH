@@ -30,3 +30,7 @@ M9 security audit and regression suite.
 M10 benchmark legacy vs v2 on identical coding tasks: calls, bytes, completion rate, manual intervention, time, VPS CPU/RAM; target 12 to 3 calls for illustrative routine task, not measured or guaranteed.
 M11 side-by-side deployment, smoke tests, migration and rollback; no production replacement before gates pass.
 Each milestone requires tests, evidence, checkpoint and review before merge. No claim of measured improvement until benchmark.
+
+
+### Owner-approved workspace onboarding
+An optional owner-installed local systemd socket accepts only an approved workspace alias and request ID from the existing mcpdev identity. The root-owned catalog fixes GitHub repository, base branch and disk size; the broker invokes only the existing Workspace Manager's ensure operation, with no caller-supplied command, credentials, path or flags. The MCP server stays non-root and sandbox jobs do not receive the host socket. The owner tool remains responsible for mount/config validation and rollback. Provisioning acknowledges a durable per-alias status before it can restart the tunnel; catalog/status are read-only and reconnect-safe. A running record left after interruption requires owner reconciliation, not automatic replay. Direct push, removal, approval changes and deployment are not delegated.
