@@ -1,5 +1,5 @@
 """Transport-independent router. Principal is bound by authenticated server."""
-from .contracts import validate_request
+from .contracts import SCHEMA, validate_request
 from .response_data import validate_action_response
 
 class Router:
@@ -62,15 +62,45 @@ class Router:
 
 
 def build_mcp(router,principal):
+    from typing import Annotated
+    from pydantic import WithJsonSchema
     from mcp.server.fastmcp import FastMCP
     if not principal:
         raise ValueError("authenticated principal required")
     server=FastMCP("MCP-SSH-v2")
+    # Keep the wire envelope and runtime validator unchanged. Publish the same
+    # action-specific contract via tools/list instead of an untyped dictionary.
+    descriptions = {
+        "workspace": "inspect: payload {paths?,queries?,include_rules?}; revision is a workspace snapshot, not Git HEAD. Registration/clone require operator provisioning.",
+        "inspect": "query: payload {ranges?:[{path,start_line,end_line}],symbols?,text?,dependencies?,cursor?}; artifact: payload {id,offset?,limit?}.",
+        "execute": "run: payload {steps:[{argv,cwd?,timeout_s?}],fail_fast?,mode?}; expected_revision required.",
+        "patch": "apply/dry_run: payload {diff OR edits,expected_hashes,validation_profile?}; expected_revision required. Hashes map paths to SHA256 or null for absent files.",
+        "validate": "run: payload {profile,mode?}; expected_revision required.",
+        "git": "review: payload {cursor?}; branch {name}; commit {message,review_id}; push {review_id,expected_remote_head}; publish {review_id,message,expected_remote_head}. Except review, expected_revision required; Git adapter must be configured.",
+        "job": "start: payload {operation:execute|validate,payload}; status/result/cancel: payload {job_id,cursor?}; start/cancel require expected_revision.",
+        "checkpoint": "save: payload {milestone,task,evidence,next_action,blockers,fence?}; expected_revision required. load: payload {checkpoint_id?,task?,fence?}.",
+    }
     def register(name):
-        def invoke(request:dict)->dict:
+        contract = SCHEMA["$defs"][name]
+        branches = contract["oneOf"]
+        common = branches[0]["properties"]
+        schema = dict(type="object", oneOf=branches, properties={
+            "version": dict(type="string", const="1.0"),
+            "workspace_id": common["workspace_id"],
+            "request_id": common["request_id"],
+            "action": dict(type="string", enum=[b["properties"]["action"]["const"] for b in branches]),
+            "payload": dict(type="object"),
+            **({"expected_revision": dict(type="string", minLength=1)}
+               if any("expected_revision" in b["properties"] for b in branches) else {}),
+        }, required=["version","workspace_id","request_id","action","payload"],
+            additionalProperties=False)
+        def invoke(request: Annotated[dict, WithJsonSchema(schema)]) -> dict:
             return router.call(principal,name,request)
         invoke.__name__=name
-        server.tool(name=name)(invoke)
+        server.tool(name=name, description=(
+            'request={version:"1.0",workspace_id,request_id,action,payload,expected_revision?}. '
+            'Use a unique request_id and the last returned revision for mutations. '
+            + descriptions[name]))(invoke)
     for name in ("workspace","inspect","execute","patch","validate","git","job","checkpoint"):
         register(name)
     return server
