@@ -817,6 +817,10 @@
                 "cursor": {
                   "type": "string",
                   "minLength": 1
+                },
+                "base_head": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
                 }
               },
               "required": [],
@@ -909,6 +913,10 @@
                   "type": "string",
                   "minLength": 1,
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                "base_head": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
                 }
               },
               "required": [
@@ -1107,6 +1115,53 @@
               },
               "required": [
                 "expected_remote_head"
+              ],
+              "additionalProperties": false
+            },
+            "expected_revision": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "version",
+            "workspace_id",
+            "request_id",
+            "action",
+            "payload",
+            "expected_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "workspace_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "request_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "action": {
+              "const": "switch"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "name"
               ],
               "additionalProperties": false
             },

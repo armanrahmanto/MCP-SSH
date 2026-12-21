@@ -507,6 +507,10 @@
         },
         "pushed": {
           "type": "boolean"
+        },
+        "base_head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
         }
       },
       "required": [],
@@ -575,6 +579,10 @@
         },
         "pushed": {
           "type": "boolean"
+        },
+        "base_head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
         }
       },
       "required": [],
@@ -694,6 +702,40 @@
         "head",
         "remote_head"
       ],
+      "additionalProperties": false
+    },
+    "switch": {
+      "type": "object",
+      "properties": {
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remote_head": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "review_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diff": {
+          "type": "string"
+        },
+        "committed": {
+          "type": "boolean"
+        },
+        "pushed": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
       "additionalProperties": false
     }
   },

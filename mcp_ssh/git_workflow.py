@@ -42,27 +42,52 @@ class GitWorkflow:
             if git.head()!=payload["expected_remote_head"]:
                 raise RuntimeError("sync not verified")
             return response("ok","ok",head=git.head(),remote_head=payload["expected_remote_head"])
-        if action=="branch":
+        if action in ("branch","switch"):
             name=payload["name"]
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_/-]{0,127}",name) or "//" in name or name.endswith("/"):
                 raise ContractError("invalid branch")
-            git.branch(name)
+            if action=="switch":
+                if git.status()["dirty"]:
+                    return response("conflict","DIRTY_WORKTREE")
+                if not git.branch_exists(name):
+                    return response("failed","BRANCH_NOT_FOUND")
+                try:
+                    git.switch(name)
+                except RuntimeError:
+                    if snapshot(root)==revision:
+                        return response("failed","SWITCH_REFUSED")
+                    raise
+                if git.status()["branch"]!=name:
+                    raise RuntimeError("switch not verified")
+            else:
+                git.branch(name)
             return response("ok","ok",head=git.head())
-        if isinstance(git,GitAdapter) and git.remote_reader is None:
-            return response("failed","REMOTE_NOT_CONFIGURED")
         if action in ("push","publish") and isinstance(git,GitAdapter) and git.publisher is None:
             return response("denied","PUBLICATION_NOT_AUTHORIZED")
-        remote=git.remote_head()
-        diff=git.review_diff(remote)
+        local = isinstance(git,GitAdapter) and action in ("review","commit") and (payload.get("base_head") or git.publisher is None)
+        if local:
+            base=payload.get("base_head",head)
+            if base!=head and not git.ancestor(base,head):
+                return response("conflict","BASE_NOT_ANCESTOR")
+            remote=None
+        else:
+            if isinstance(git,GitAdapter) and git.remote_reader is None:
+                return response("failed","REMOTE_NOT_CONFIGURED")
+            remote=git.remote_head()
+            base=remote
+        try:
+            diff=git.review_diff(base)
+        except RuntimeError:
+            return response("failed","DIFF_UNAVAILABLE")
         if not isinstance(diff,str) or len(diff.encode())>12000 or redact(diff)!=diff:
             return response("failed","DIFF_UNAVAILABLE")
         if snapshot(root)!=revision:
             return response("conflict","STALE_REVISION")
-        review=self.review_id(principal,workspace,revision,head,remote,diff)
+        review=self.review_id(principal,workspace,revision,head,base,diff)
         if action=="review":
             if payload.get("cursor"):
                 return response("failed","CURSOR_UNAVAILABLE")
-            return response("ok","ok",head=head,remote_head=remote,diff=diff,review_id=review)
+            return response("ok","ok",head=head,remote_head=remote,base_head=base,diff=diff,review_id=review)
         if payload["review_id"]!=review:
             return response("conflict","STALE_REVIEW")
         if not self.validated(principal,workspace,revision):
@@ -77,13 +102,18 @@ class GitWorkflow:
         if action in ("commit","publish"):
             if not diff:
                 return response("failed","NO_CHANGES")
-            git.commit(payload["message"])
+            if isinstance(git,GitAdapter):
+                if base!=head and not git.review_diff():
+                    return response("failed","NO_WORKTREE_CHANGES")
+                git.commit(payload["message"],base=base,reviewed=diff)
+            else:
+                git.commit(payload["message"])
             new_head=git.head()
             if new_head==head:
                 return response("failed","COMMIT_UNVERIFIED")
             head=new_head
             committed=True
-            if action=="publish" and (git.review_diff(remote)!=diff or git.review_diff()):
+            if (action=="publish" or isinstance(git,GitAdapter)) and (git.review_diff(base)!=diff or git.review_diff()):
                 return response("partial","COMMIT_DIFF_CHANGED",head=head,committed=True,pushed=False)
         if action in ("push","publish"):
             try:
@@ -95,4 +125,4 @@ class GitWorkflow:
             except Exception:
                 return response("partial" if committed else "failed","PUSH_UNVERIFIED",head=head,committed=committed,pushed=False)
             return response("ok","ok",head=head,remote_head=head,committed=committed,pushed=True)
-        return response("ok","ok",head=head,committed=committed)
+        return response("ok","ok",head=head,base_head=base,committed=committed)
