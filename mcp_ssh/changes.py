@@ -10,6 +10,8 @@ from .batch import run_batch
 from .replay import ReplayConflict
 from .artifacts import redact
 from .resources import ResourceUnavailable
+from .command_policy import PolicyDenied
+from .sandbox import SandboxUnavailable
 
 class ChangeService:
     def __init__(self,registry,ledger,lock_root,backend_factory,profiles):
@@ -42,15 +44,33 @@ class ChangeService:
                         return previous
                 patch_validated=False
                 try:
-                    rev=snapshot(root)
+                    try:
+                        rev=snapshot(root)
+                    except (OSError,ResourceUnavailable):
+                        finish("failed","SNAPSHOT_UNAVAILABLE")
+                        if not dry:
+                            self.ledger.finish(principal,tool,req,result)
+                        return result
                     profiles=self.profiles.get(req["workspace_id"],{})
                     payload=req["payload"]
                     if not dry and rev!=req["expected_revision"]:
                         finish("conflict","STALE_REVISION",revision=rev)
                     elif tool=="validate" and payload.get("mode","sync")!="sync":
                         finish("failed","ASYNC_UNAVAILABLE",revision=rev)
+                    elif (profile := payload.get("profile",payload.get("validation_profile"))) is not None and profile not in profiles:
+                        finish("failed","UNKNOWN_VALIDATION_PROFILE",revision=rev)
                     else:
-                        backend=None if dry else self.backend_factory(principal,req["workspace_id"],workspace)
+                        try:
+                            if tool=="validate":
+                                for step in profiles[payload["profile"]]:
+                                    workspace.policy.check(step["argv"])
+                            backend=None if dry else self.backend_factory(principal,req["workspace_id"],workspace)
+                        except (PolicyDenied,ResourceUnavailable,SandboxUnavailable,OSError) as exc:
+                            finish("denied" if isinstance(exc,PolicyDenied) else "failed",
+                                   "POLICY_DENIED" if isinstance(exc,PolicyDenied) else "BACKEND_UNAVAILABLE",revision=rev)
+                            if not dry:
+                                self.ledger.finish(principal,tool,req,result)
+                            return result
                         if tool=="patch":
                             change=apply_edits(root,req,workspace.policy,backend,profiles)
                             status=change["status"]
@@ -71,7 +91,8 @@ class ChangeService:
                                 result["diagnostics"].append(dict(code="STEP_FAILED",message=(err or out or s.status),severity="error"))
                             if cut:
                                 result["diagnostics"].append(dict(code="OUTPUT_LIMIT",message=f"Step {i} output shortened",severity="warning"))
-                        finish(status,"ok" if status=="ok" else "CHANGE_FAILED",data,snapshot(root))
+                        code=change.get("code") if tool=="patch" else None
+                        finish(status,"ok" if status=="ok" else code or "CHANGE_FAILED",data,rev if code else snapshot(root))
                 except Exception:
                     # Unknown side effects: leave reservation pending.
                     return finish("failed","RECONCILIATION_REQUIRED")

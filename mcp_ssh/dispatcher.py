@@ -10,6 +10,7 @@ from .disk_guard import execution_lock
 from .replay import ReplayConflict
 from .revision import snapshot
 from .resources import ResourceUnavailable
+from .sandbox import SandboxUnavailable
 
 def envelope(req,status,revision=None,code=None,data=None,artifacts=None,truncated=False):
     result=dict(version="1.0",request_id=req["request_id"],status=status,revision=revision,
@@ -61,11 +62,20 @@ class Dispatcher:
             return envelope(req,"partial",code="RECONCILIATION_REQUIRED")
         return result
     def _perform(self,principal,req,workspace):
-        revision=snapshot(workspace.root)
+        try:
+            revision=snapshot(workspace.root)
+        except (OSError,ResourceUnavailable):
+            return envelope(req,"failed",code="SNAPSHOT_UNAVAILABLE")
         if revision!=req["expected_revision"]:
             result=envelope(req,"conflict",revision,code="STALE_REVISION")
         else:
-            backend=self.backend_factory(principal,req["workspace_id"],workspace)
+            # All commands must pass policy before constructing the backend.
+            for step in req["payload"]["steps"]:
+                workspace.policy.check(step["argv"])
+            try:
+                backend=self.backend_factory(principal,req["workspace_id"],workspace)
+            except (OSError,ResourceUnavailable,SandboxUnavailable):
+                return envelope(req,"failed",revision,code="BACKEND_UNAVAILABLE")
             status,steps=run_batch(req,workspace.policy,backend)
             artifacts=[]
             rows=[]
