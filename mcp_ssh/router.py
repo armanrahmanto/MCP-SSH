@@ -3,10 +3,11 @@ from .contracts import SCHEMA, validate_request
 from .response_data import validate_action_response
 
 class Router:
-    def __init__(self,context,execution,changes,git=None,jobs=None,checkpoints=None,artifact_store=None,registry=None,workspace_admin=None):
+    def __init__(self,context,execution,changes,git=None,jobs=None,checkpoints=None,artifact_store=None,registry=None,workspace_admin=None,command_approval=None):
         self.context,self.execution,self.changes=context,execution,changes
         self.artifact_store,self.registry=artifact_store,registry
         self.workspace_admin=workspace_admin
+        self.command_approval=command_approval
         self.optional={"git":git,"job":jobs,"checkpoint":checkpoints}
     def call(self,principal,tool,request):
         validate_request(tool,request)
@@ -22,7 +23,7 @@ class Router:
             result=self.optional["job"].run(principal,"job",job_request)
             job_id=result["data"].get("job_id")
             result=dict(result,data={"job_id":job_id} if job_id else {})
-        elif tool=="execute":
+        elif tool=="execute" and action=="run":
             result=self.execution.execute(principal,request)
         elif tool in ("patch","validate"):
             result=self.changes.run(principal,tool,request)
@@ -67,7 +68,7 @@ class Router:
 def build_mcp(router,principal):
     from typing import Annotated
     from pydantic import WithJsonSchema
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp import FastMCP, Context
     if not principal:
         raise ValueError("authenticated principal required")
     server=FastMCP("MCP-SSH-v2")
@@ -76,7 +77,7 @@ def build_mcp(router,principal):
     descriptions = {
         "workspace": "inspect: payload {paths?,queries?,include_rules?}; revision is a workspace snapshot, not Git HEAD. catalog: payload {} (workspace_id any); provision: payload {} (approved workspace_id, creates workspace and enables pull-only Git); provision_status: payload {} (same workspace_id, latest result). Owner must install admin socket and approve repository once.",
         "inspect": "query: payload {ranges?:[{path,start_line,end_line}],symbols?,text?,dependencies?,cursor?}; artifact: payload {id,offset?,limit?}.",
-        "execute": "run: payload {steps:[{argv,cwd?,timeout_s?}],fail_fast?,mode?}; expected_revision required.",
+        "execute": "run: payload {steps:[{argv,cwd?,timeout_s?}],fail_fast?,mode?}; expected_revision required. authorize: payload {commands:[name,...]} prompts user for persistent exact execute permissions, no execution; requires owner-enabled trusted client.",
         "patch": "apply/dry_run: payload {edits,expected_hashes,validation_profile?}; unified diff not implemented. expected_revision required for apply. Hashes map paths to SHA256 or null for absent files.",
         "validate": "run: payload {profile,mode?}; expected_revision required.",
         "git": "status: payload {}; sync {expected_remote_head} (approved base branch, clean worktree); review {cursor?}; branch {name}; commit {message,review_id}; push {review_id,expected_remote_head}; publish {review_id,message,expected_remote_head}. Except status/review, expected_revision required; remote operations need approved target.",
@@ -97,8 +98,14 @@ def build_mcp(router,principal):
                if any("expected_revision" in b["properties"] for b in branches) else {}),
         }, required=["version","workspace_id","request_id","action","payload"],
             additionalProperties=False)
-        def invoke(request: Annotated[dict, WithJsonSchema(schema)]) -> dict:
-            return router.call(principal,name,request)
+        if name == "execute":
+            async def invoke(request: Annotated[dict, WithJsonSchema(schema)], ctx: Context) -> dict:
+                if request.get("action") == "authorize" and getattr(router,"command_approval",None) is not None:
+                    return await router.command_approval.authorize(principal,request,ctx)
+                return router.call(principal,name,request)
+        else:
+            def invoke(request: Annotated[dict, WithJsonSchema(schema)]) -> dict:
+                return router.call(principal,name,request)
         invoke.__name__=name
         server.tool(name=name, description=(
             'request={version:"1.0",workspace_id,request_id,action,payload,expected_revision?}. '

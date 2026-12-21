@@ -370,6 +370,23 @@
       },
       "required": [],
       "additionalProperties": false
+    },
+    "authorize": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "commands"
+      ],
+      "additionalProperties": false
     }
   },
   "validate": {

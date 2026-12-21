@@ -66,7 +66,7 @@ def validate_request(tool, request):
     elif tool == "patch":
         for path in payload["expected_hashes"]:
             _path(path)
-    elif tool == "execute":
+    elif tool == "execute" and request["action"] == "run":
         _execute(payload)
     elif tool == "job" and request["action"] == "start" and payload["operation"] == "execute":
         _execute(payload["payload"])
@@ -76,3 +76,4 @@ def validate_response(response):
     _schema("response", response)
     if response["truncated"] and not (response["cursor"] or response["artifacts"]):
         raise ContractError("truncation requires continuation or artifact")
+

@@ -22,6 +22,7 @@ class ReplayLedger:
         self.path = root/"replay.sqlite3"
         with closing(self.connect()) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS requests (principal TEXT, workspace TEXT, id TEXT, digest TEXT NOT NULL, response TEXT, PRIMARY KEY(principal,workspace,id))")
+            db.execute("CREATE TABLE IF NOT EXISTS command_approvals (scope TEXT, command TEXT, PRIMARY KEY(scope,command))")
             db.execute("CREATE TABLE IF NOT EXISTS validation_evidence (principal TEXT, workspace TEXT, revision TEXT, PRIMARY KEY(principal,workspace,revision))")
     def connect(self):
         return sqlite3.connect(self.path, timeout=5)
@@ -67,3 +68,11 @@ class ReplayLedger:
             return db.execute(
                 "SELECT 1 FROM validation_evidence WHERE principal=? AND workspace=? AND revision=?",
                 (principal, workspace, revision)).fetchone() is not None
+
+    def approved_commands(self, scope):
+        with closing(self.connect()) as db:
+            return frozenset(row[0] for row in db.execute("SELECT command FROM command_approvals WHERE scope=?", (scope,)))
+
+    def approve_commands(self, scope, commands):
+        with closing(self.connect()) as db, db:
+            db.executemany("INSERT OR IGNORE INTO command_approvals VALUES (?,?)", ((scope,c) for c in commands))

@@ -21,6 +21,9 @@ def load_server(path, *, prepare_delegation=False):
         if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
             raise PermissionError("trusted host configuration required")
         config = json.load(stream)
+    epoch = config.get("command_approval_epoch")
+    if epoch is not None and (info.st_uid != 0 or not isinstance(epoch,str) or not 1 <= len(epoch) <= 128):
+        raise PermissionError("owner-controlled approval epoch required")
     principal = config["principal"]
     if not isinstance(principal, str) or not principal:
         raise ValueError("principal required")
@@ -43,7 +46,7 @@ def load_server(path, *, prepare_delegation=False):
             check_volume(workspace.root)
         delegated = prepare_service_cgroup(delegated)
     return create_server(principal, workspaces, profiles, config["state_directory"],
-                         delegated, remote_targets=targets or None)
+                         delegated, remote_targets=targets or None, command_approval_epoch=epoch)
 
 
 def main():
@@ -56,3 +59,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
