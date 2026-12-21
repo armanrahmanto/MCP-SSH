@@ -22,6 +22,10 @@ class LocalAdapter:
     def head(self):
         return self.command("rev-parse", "HEAD")
 
+    def status(self):
+        return dict(head=self.head(),branch=self.command("rev-parse","--abbrev-ref","HEAD"),
+                    dirty=bool(self.command("--no-optional-locks","status","--porcelain")))
+
 
 class LocalRemote(TrustedRemote):
     def _git(self, root, *args, **kwargs):
@@ -60,6 +64,26 @@ class TrustedRemoteTests(unittest.TestCase):
         self.assertFalse(list(self.work.glob(".mcp-publish-*")))
         with self.assertRaises(RuntimeError):
             self.publisher.push(expected_remote=self.old, expected_head=self.new, expected_diff=git(self.work, "diff", self.old, self.new))
+
+    def test_sync_exact_remote_and_refuse_race(self):
+        clone=self.work.parent/"clone"
+        git(self.work.parent,"clone","-b","main",str(self.remote),str(clone))
+        self.publisher.push(expected_remote=self.old,expected_head=self.new,
+                            expected_diff=git(self.work,"diff",self.old,self.new))
+        remote=LocalRemote(RemoteTarget("https://example.org/repo.git","main",allow_push=False),
+                           LocalAdapter(clone),clone,self.state)
+        remote.fixture=self.remote
+        from mcp_ssh.git_adapter import SyncRejected
+        with self.assertRaisesRegex(SyncRejected,"STALE_REMOTE"):
+            remote.sync(expected_remote=self.old,expected_head=self.old)
+        remote.sync(expected_remote=self.new,expected_head=self.old)
+        self.assertEqual(git(clone,"rev-parse","HEAD"),self.new)
+        self.assertEqual((clone/"file").read_text(),"second")
+        self.assertFalse(list(clone.glob(".mcp-sync-*")))
+        self.assertFalse(list(self.state.iterdir()))
+        remote.sync(expected_remote=self.new,expected_head=self.new)
+        with self.assertRaises(PermissionError):
+            remote.push(expected_remote=self.new,expected_head=self.new,expected_diff="")
 
     def test_reject_intermediate_history(self):
         third = self.commit("third")

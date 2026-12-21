@@ -10,6 +10,7 @@ from .dispatcher import Dispatcher
 from .changes import ChangeService
 from .router import Router, build_mcp
 from .git_service import GitService
+from .git_adapter import GitAdapter
 from .trusted_remote import remote_adapter_factory
 from .jobs import JobService
 from .checkpoints import CheckpointService
@@ -43,9 +44,9 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
         git_adapter_factory = remote_adapter_factory(backend, remote_targets, state)
     if validated is not None and git_adapter_factory is None:
         raise ValueError("Git adapter required")
-    git = None
-    if git_adapter_factory is not None:
-        git = GitService(registry, ledger, locks, git_adapter_factory, validated or ledger.validated)
+    if git_adapter_factory is None:
+        git_adapter_factory = lambda principal, workspace_id, workspace: GitAdapter(backend(principal, workspace_id, workspace))
+    git = GitService(registry, ledger, locks, git_adapter_factory, validated or ledger.validated)
     execution = Dispatcher(registry, ledger, locks, backend)
     changes = ChangeService(registry, ledger, locks, backend, profiles)
     jobs = JobService(registry, ledger, locks, state / "jobs", execution, changes)

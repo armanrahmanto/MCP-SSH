@@ -76,7 +76,7 @@ def build_mcp(router,principal):
         "execute": "run: payload {steps:[{argv,cwd?,timeout_s?}],fail_fast?,mode?}; expected_revision required.",
         "patch": "apply/dry_run: payload {edits,expected_hashes,validation_profile?}; unified diff not implemented. expected_revision required for apply. Hashes map paths to SHA256 or null for absent files.",
         "validate": "run: payload {profile,mode?}; expected_revision required.",
-        "git": "review: payload {cursor?}; branch {name}; commit {message,review_id}; push {review_id,expected_remote_head}; publish {review_id,message,expected_remote_head}. Except review, expected_revision required; Git adapter must be configured.",
+        "git": "status: payload {}; sync {expected_remote_head} (approved base branch, clean worktree); review {cursor?}; branch {name}; commit {message,review_id}; push {review_id,expected_remote_head}; publish {review_id,message,expected_remote_head}. Except status/review, expected_revision required; remote operations need approved target.",
         "job": "start: payload {operation:execute|validate,payload}; status/result/cancel: payload {job_id,cursor?}; start/cancel require expected_revision.",
         "checkpoint": "save: payload {milestone,task,evidence,next_action,blockers,fence?}; expected_revision required. load: payload {checkpoint_id?,task?,fence?}.",
     }

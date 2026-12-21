@@ -1,11 +1,16 @@
 """Local Git operations through isolated backend; remote publishing fails closed."""
 import re
 
+class SyncRejected(RuntimeError):
+    """Verified pre-worktree rejection from trusted sync."""
+
 class GitAdapter:
     def __init__(self,backend,remote_reader=None,publisher=None):
         self.backend=backend
         self.remote_reader=remote_reader
         self.publisher=publisher
+        self.synchronizer=None
+        self.base_branch=None
     def command(self,*args):
         result=self.backend.run(("git","--no-replace-objects","--no-optional-locks","-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","commit.gpgsign=false",*args),".",120)
         if result.status!="ok" or result.exit_code!=0 or result.truncated or result.log_error:
@@ -16,6 +21,15 @@ class GitAdapter:
         if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}",head):
             raise RuntimeError("invalid HEAD")
         return head
+    def status(self):
+        branch=self.command("rev-parse","--abbrev-ref","HEAD").strip()
+        return dict(head=self.head(),branch=None if branch=="HEAD" else branch,
+                    dirty=bool(self.command("status","--porcelain","--untracked-files=normal").strip()),
+                    sync_configured=self.synchronizer is not None,publish_configured=self.publisher is not None)
+    def sync(self,expected_remote):
+        if self.synchronizer is None:
+            raise RuntimeError("trusted sync unavailable")
+        return self.synchronizer(expected_remote=expected_remote,expected_head=self.head())
     def branch(self,name):
         self.command("switch","-c",name)
     def review_diff(self, base="HEAD"):

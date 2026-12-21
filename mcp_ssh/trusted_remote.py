@@ -1,4 +1,4 @@
-"""Scoped HTTPS Git publication from a disposable trusted bare repository."""
+"""Scoped Git synchronization/publication from disposable trusted bare state."""
 import os
 import re
 import signal
@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from .git_adapter import GitAdapter
+from .git_adapter import GitAdapter, SyncRejected
 
 OID = re.compile(r"[0-9a-f]{40}")
 MAX_BUNDLE = 64 * 1024 * 1024
@@ -20,10 +20,24 @@ class RemoteTarget:
     url: str
     branch: str
     credential_helper: str | None = None
+    ssh_identity: str | None = None
+    ssh_known_hosts: str | None = None
+    allow_push: bool = True
 
     def __post_init__(self):
-        if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9_./-]+", self.url):
-            raise ValueError("HTTPS repository URL required")
+        ssh = re.fullmatch(r"ssh://git@github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.url)
+        if not ssh and not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9_./-]+", self.url):
+            raise ValueError("trusted HTTPS or GitHub SSH repository URL required")
+        if ssh:
+            if self.credential_helper is not None or not self.ssh_identity or not self.ssh_known_hosts:
+                raise ValueError("SSH requires explicit host identity and known hosts")
+            for value in (self.ssh_identity,self.ssh_known_hosts):
+                if not re.fullmatch(r"/[A-Za-z0-9_./-]+",value) or not Path(value).is_file():
+                    raise ValueError("trusted SSH file required")
+        elif self.ssh_identity or self.ssh_known_hosts:
+            raise ValueError("SSH files require SSH target")
+        if type(self.allow_push) is not bool:
+            raise ValueError("invalid publication permission")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_/-]{0,127}", self.branch) or "//" in self.branch or self.branch.endswith("/"):
             raise ValueError("invalid remote branch")
         if self.credential_helper is not None:
@@ -51,6 +65,11 @@ class TrustedRemote:
                "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
                "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https:file",
                "GIT_TEMPLATE_DIR": "", "LC_ALL": "C"}
+        if self.target.ssh_identity:
+            env["GIT_ALLOW_PROTOCOL"]="ssh:file"
+            env["GIT_SSH_COMMAND"]=(f"/usr/bin/ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes "
+                f"-o IdentityAgent=none -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null "
+                f"-o UserKnownHostsFile={self.target.ssh_known_hosts} -i {self.target.ssh_identity}")
         cmd = ["/usr/bin/git", "-c", f"core.hooksPath={hooks}", "-c", "credential.helper=",
                "-c", "credential.useHttpPath=true", "-c", "http.followRedirects=false",
                "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no",
@@ -113,7 +132,60 @@ class TrustedRemote:
             source.unlink(missing_ok=True)
         return dest
 
+    def sync(self, *, expected_remote, expected_head):
+        """Fetch only the configured ref in disposable trusted state; import inside sandbox."""
+        if not OID.fullmatch(expected_remote) or not OID.fullmatch(expected_head):
+            raise SyncRejected("INVALID_HEAD")
+        with tempfile.TemporaryDirectory(dir=self.state) as directory:
+            root=Path(directory)
+            try:
+                self._git(root,"init","--bare","--template=")
+                if self._remote_head(root)!=expected_remote:
+                    raise SyncRejected("STALE_REMOTE")
+                if expected_head==expected_remote:
+                    return
+                self._git(root,"fetch","--no-tags","--no-recurse-submodules",self.target.url,
+                          self.target.ref+":refs/heads/sync")
+                if self._git(root,"rev-parse","refs/heads/sync")!=expected_remote:
+                    raise SyncRejected("STALE_REMOTE")
+                try:
+                    self._git(root,"merge-base","--is-ancestor",expected_head,expected_remote)
+                except RuntimeError:
+                    raise SyncRejected("NON_FAST_FORWARD") from None
+                bundle=root/"incoming.bundle"
+                self._git(root,"bundle","create",str(bundle),"refs/heads/sync")
+                if not 0 < bundle.stat().st_size <= MAX_BUNDLE:
+                    raise SyncRejected("BUNDLE_LIMIT")
+                if self._remote_head(root)!=expected_remote:
+                    raise SyncRejected("STALE_REMOTE")
+            except (OSError,RuntimeError) as exc:
+                if isinstance(exc,SyncRejected):
+                    raise
+                raise SyncRejected("REMOTE_UNAVAILABLE") from None
+            if self.adapter.head()!=expected_head or self.adapter.status()["dirty"] or self.adapter.status()["branch"]!=self.target.branch:
+                raise SyncRejected("WORKTREE_CHANGED")
+            name=".mcp-sync-"+uuid4().hex+".bundle"
+            dest=self.workspace/name
+            # Exclusive creation; no overwrite of files already in the workspace.
+            with dest.open("xb") as out:
+                try:
+                    with bundle.open("rb") as incoming:
+                        while chunk:=incoming.read(65536):
+                            out.write(chunk)
+                    out.flush()
+                    os.fsync(out.fileno())
+                    self.adapter.command("fetch","--no-tags","--no-recurse-submodules","./"+name,"refs/heads/sync")
+                    if self.adapter.command("rev-parse","FETCH_HEAD").strip()!=expected_remote:
+                        raise RuntimeError("bundle head mismatch")
+                    self.adapter.command("merge","--ff-only","--no-edit","--no-overwrite-ignore","FETCH_HEAD")
+                finally:
+                    dest.unlink(missing_ok=True)
+            if self.adapter.head()!=expected_remote:
+                raise RuntimeError("sync head mismatch")
+
     def push(self, *, expected_remote, expected_head, expected_diff):
+        if not self.target.allow_push:
+            raise PermissionError("publication not authorized")
         if not OID.fullmatch(expected_remote) or not OID.fullmatch(expected_head):
             raise ValueError("full SHA-1 required")
         with tempfile.TemporaryDirectory(dir=self.state) as directory:
@@ -158,7 +230,10 @@ def remote_adapter_factory(backend_factory, targets, state_directory):
         if workspace_id in targets:
             remote = TrustedRemote(targets[workspace_id], adapter, workspace.root, state_directory)
             adapter.remote_reader = remote.remote_head
-            adapter.publisher = remote.push
+            adapter.synchronizer = remote.sync
+            adapter.base_branch = remote.target.branch
+            if remote.target.allow_push:
+                adapter.publisher = remote.push
         return adapter
 
     return factory

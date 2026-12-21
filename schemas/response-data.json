@@ -550,6 +550,54 @@
       },
       "required": [],
       "additionalProperties": false
+    },
+    "status": {
+      "type": "object",
+      "properties": {
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "sync_configured": {
+          "type": "boolean"
+        },
+        "publish_configured": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "head",
+        "branch",
+        "dirty",
+        "sync_configured",
+        "publish_configured"
+      ],
+      "additionalProperties": false
+    },
+    "sync": {
+      "type": "object",
+      "properties": {
+        "head": {
+          "type": "string"
+        },
+        "remote_head": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "head",
+        "remote_head"
+      ],
+      "additionalProperties": false
     }
   },
   "job": {
