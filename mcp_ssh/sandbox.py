@@ -39,6 +39,7 @@ class BubblewrapBackend:
         relative = target.relative_to(self.root)
         cmd = [str(self.executable), "--unshare-all", "--die-with-parent", "--new-session",
                "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/tmp",
+               "--setenv", "GIT_OPTIONAL_LOCKS", "0",
                "--ro-bind", "/usr", "/usr"]
         for path in ("/bin", "/lib", "/lib64"):
             if os.path.islink(path):

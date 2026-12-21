@@ -32,35 +32,39 @@ class ContextService:
             with execution_lock(lock):
                 before=snapshot(root)
                 skipped=[]
+                notices=[]
                 payload=req["payload"]
                 if tool=="inspect":
                     data={"matches":query(root,payload,skipped=skipped)}
                     for match in data["matches"]:
                         match["content"]=redact(match["content"])
                 else:
-                    data=self.context(root,payload,skipped)
+                    data=self.context(root,payload,skipped,notices)
                 if snapshot(root)!=before:
                     raise ResourceUnavailable("workspace changed")
                 result.update(data=data,revision=before)
+                result["diagnostics"].extend(notices)
                 if skipped:
                     result.update(status="partial",summary="SOURCE_SKIPPED")
-                    result["diagnostics"].append(dict(code="SOURCE_SKIPPED",message=f"{len(skipped)} unreadable or unsupported source files",severity="warning"))
+                    result["diagnostics"].append(dict(code="SOURCE_SKIPPED",message=f"{len(skipped)} source items omitted: unreadable, unsupported or context limit. Narrow paths or use inspect ranges.",severity="warning"))
         except PermissionError:
             result.update(status="denied",summary="DENIED")
         except (OSError,ValueError,ResourceUnavailable):
             result.update(status="failed",summary="CONTEXT_UNAVAILABLE")
         validate_action_response(tool,req["action"],result)
         return result
-    def context(self,root,payload,skipped):
+    def context(self,root,payload,skipped,notices):
         # Git status is deliberately conservative until trusted Git service exists.
         data=dict(head=None,dirty=True,rules=[],excerpts=[])
         budget=12000
         def add(path,content,key,digest=None):
             nonlocal budget
             content=redact(content)
-            budget-=len(content.encode())+len(path.encode())+200
-            if budget<0:
-                raise ResourceUnavailable("context limit; narrow paths")
+            cost=len(content.encode())+len(path.encode())+200
+            if cost>budget:
+                skipped.append(path)
+                return
+            budget-=cost
             item=dict(path=path,content=content)
             if digest is not None:
                 item["sha256"]=digest
@@ -70,7 +74,7 @@ class ContextService:
                 try:
                     content,_=read_source(root,path)
                 except FileNotFoundError:
-                    skipped.append(path)
+                    notices.append(dict(code="OPTIONAL_RULE_MISSING",message=f"{path} not present (optional)",severity="info"))
                     continue
                 add(path,content,"rules")
         for path in payload.get("paths",[]):

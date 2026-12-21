@@ -6,20 +6,25 @@ from pathlib import Path
 from .contracts import validate_request,ContractError
 from .revision import snapshot
 from .batch import run_batch
+from .command_policy import PolicyDenied
+from .resources import ResourceUnavailable
 
-def apply_edits(root,req,policy,backend,profiles):
-    validate_request("patch",req)
-    root=Path(root).resolve(strict=True)
+class PatchRejected(ContractError):
+    """Known pre-write rejection; no edit has been applied."""
+
+def _prepare(root,req,policy,profiles):
     if req["action"]!="dry_run" and snapshot(root)!=req["expected_revision"]:
-        return {"status":"conflict","changed_paths":[],"rollback":"not_needed"}
+        raise PatchRejected("STALE_REVISION")
     payload=req["payload"]
     edits=payload.get("edits")
     if edits is None:
-        raise ContractError("unified diff not implemented")
+        raise PatchRejected("UNIFIED_DIFF_UNAVAILABLE")
     hashes=payload["expected_hashes"]
     if set(edits)!=set(hashes):
-        raise ContractError("expected hashes must cover exactly edited paths")
+        raise PatchRejected("HASH_PATH_MISMATCH")
     profile=payload.get("validation_profile")
+    if profile and profile not in profiles:
+        raise PatchRejected("UNKNOWN_VALIDATION_PROFILE")
     steps=profiles[profile] if profile else None
     if steps:
         for step in steps:
@@ -29,19 +34,35 @@ def apply_edits(root,req,policy,backend,profiles):
         path=root/name
         parts=Path(name).parts
         if not parts or str(Path(name))!=name or Path(name).is_absolute() or any(p in (".git","..") or p.startswith(".env") for p in parts):
-            raise ContractError("protected path")
+            raise PatchRejected("PROTECTED_PATH")
         if path.parent.resolve(strict=True)!=path.parent or path.is_symlink():
-            raise ContractError("symlink path")
+            raise PatchRejected("PROTECTED_PATH")
         if path.exists():
             if not path.is_file() or path.stat().st_nlink!=1 or path.stat().st_size>262144:
-                raise ContractError("unsupported file")
+                raise PatchRejected("UNSUPPORTED_FILE")
             raw=path.read_bytes()
             mode=path.stat().st_mode & 0o777
         else:
             raw,mode=None,0o644
         if (hashlib.sha256(raw).hexdigest() if raw is not None else None)!=hashes[name]:
-            return {"status":"conflict","changed_paths":[],"rollback":"not_needed"}
+            raise PatchRejected("HASH_MISMATCH")
         old[name]=(raw,mode)
+    return edits,old,steps
+
+def apply_edits(root,req,policy,backend,profiles):
+    validate_request("patch",req)
+    root=Path(root).resolve(strict=True)
+    # Known rejections before writes are ordinary completed failures, never
+    # ambiguous interrupted mutations. Do not expose raw paths or exceptions.
+    try:
+        edits,old,steps=_prepare(root,req,policy,profiles)
+    except (PatchRejected,PolicyDenied,OSError,ResourceUnavailable) as exc:
+        code=(str(exc) if isinstance(exc,PatchRejected) else
+              "POLICY_DENIED" if isinstance(exc,PolicyDenied) else
+              "RESOURCE_LIMIT" if isinstance(exc,ResourceUnavailable) else "PATH_UNAVAILABLE")
+        status=("conflict" if code in ("STALE_REVISION","HASH_MISMATCH") else
+                "denied" if code in ("PROTECTED_PATH","POLICY_DENIED") else "failed")
+        return {"status":status,"changed_paths":[],"rollback":"not_needed","code":code}
     if req["action"]=="dry_run":
         return {"status":"ok","changed_paths":list(edits),"rollback":"not_needed"}
     def write(name,raw,mode):

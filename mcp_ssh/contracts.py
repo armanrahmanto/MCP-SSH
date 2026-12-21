@@ -21,8 +21,22 @@ def _size(value, limit):
 
 def _schema(name, value):
     validator = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "$ref": "#/$defs/" + name})
-    if not validator.is_valid(value):
-        raise ContractError("schema validation failed")
+    if validator.is_valid(value):
+        return
+    # Identify missing protocol fields without echoing user values or paths.
+    if name in TOOLS and isinstance(value,dict):
+        branches=SCHEMA["$defs"][name]["oneOf"]
+        branch=next((b for b in branches if b["properties"]["action"]["const"]==value.get("action")),None)
+        if branch is None:
+            raise ContractError("schema validation failed: action required or unsupported")
+        error=next(Draft202012Validator(branch).iter_errors(value),None)
+        if error is not None and error.validator=="required" and isinstance(error.instance,dict):
+            missing=[k for k in error.validator_value if k not in error.instance]
+            where="payload" if error.absolute_path and error.absolute_path[0]=="payload" else "request"
+            raise ContractError(f"schema validation failed: {where} missing {', '.join(missing)}")
+        if error is not None and error.validator=="additionalProperties":
+            raise ContractError("schema validation failed: unknown request or payload field")
+    raise ContractError("schema validation failed: check version, action and payload contract")
 
 def _path(value):
     if any(ord(c) < 32 or ord(c) == 127 for c in value) or "\\" in value or value.startswith("/") or any(p == ".." for p in value.split("/")):
