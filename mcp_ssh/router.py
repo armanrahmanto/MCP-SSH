@@ -80,7 +80,7 @@ def build_mcp(router,principal):
         "execute": "run: payload {steps:[{argv,cwd?,timeout_s?}],fail_fast?,mode?}; expected_revision required. authorize: payload {commands:[name,...]} prompts user for persistent exact execute permissions, no execution; requires owner-enabled trusted client.",
         "patch": "apply/dry_run: payload {edits,expected_hashes,validation_profile?}; unified diff not implemented. expected_revision required for apply. Hashes map paths to SHA256 or null for absent files.",
         "validate": "run: payload {profile,mode?}; expected_revision required.",
-        "git": "status: payload {}; sync {expected_remote_head} (approved base branch, clean worktree); review {cursor?}; branch {name}; commit {message,review_id}; push {review_id,expected_remote_head}; publish {review_id,message,expected_remote_head}. Except status/review, expected_revision required; remote operations need approved target.",
+        "git": "status: payload {}; sync {expected_remote_head} (approved base branch, clean worktree); review {base_head?,cursor?} (local HEAD by default for pull-only; use connector base SHA for handoff); branch {name}; switch {name} (existing local branch, clean tree); commit {message,review_id,base_head?}; push {review_id,expected_remote_head}; publish {review_id,message,expected_remote_head}. Except status/review, expected_revision required; remote operations need approved target.",
         "job": "start: payload {operation:execute|validate,payload}; status/result/cancel: payload {job_id,cursor?}; start/cancel require expected_revision.",
         "checkpoint": "save: payload {milestone,task,evidence,next_action,blockers,fence?}; expected_revision required. load: payload {checkpoint_id?,task?,fence?}.",
     }
