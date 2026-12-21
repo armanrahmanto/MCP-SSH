@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 from .batch import run_batch
 from .contracts import validate_request, ContractError
-from .command_policy import PolicyDenied
+from .command_policy import PolicyDenied, available_for_approval
 from .response_data import validate_action_response
 from .disk_guard import execution_lock
 from .replay import ReplayConflict
@@ -23,8 +23,9 @@ def envelope(req,status,revision=None,code=None,data=None,artifacts=None,truncat
     return result
 
 class Dispatcher:
-    def __init__(self, registry, ledger, lock_root, backend_factory):
+    def __init__(self, registry, ledger, lock_root, backend_factory, command_approval=None):
         self.registry,self.ledger,self.lock_root,self.backend_factory=registry,ledger,Path(lock_root).resolve(strict=True),backend_factory
+        self.command_approval=command_approval
     def execute(self, principal, req):
         validate_request("execute",req)
         try:
@@ -70,13 +71,27 @@ class Dispatcher:
             result=envelope(req,"conflict",revision,code="STALE_REVISION")
         else:
             # All commands must pass policy before constructing the backend.
+            policy = self.command_approval.policy(principal,req["workspace_id"],workspace) if self.command_approval else workspace.policy
+            missing = set()
             for step in req["payload"]["steps"]:
-                workspace.policy.check(step["argv"])
+                try:
+                    policy.check(step["argv"])
+                except PolicyDenied:
+                    command = step["argv"][0]
+                    if not available_for_approval(command):
+                        raise
+                    policy.with_approved(policy.approved | {command}).check(step["argv"])
+                    missing.add(command)
+            if missing:
+                result=envelope(req,"denied",revision,code="COMMAND_APPROVAL_REQUIRED")
+                result["diagnostics"][0]["message"]="Request permission for: "+", ".join(sorted(missing))
+                result["next_action"]="execute/authorize"
+                return result
             try:
                 backend=self.backend_factory(principal,req["workspace_id"],workspace)
             except (OSError,ResourceUnavailable,SandboxUnavailable):
                 return envelope(req,"failed",revision,code="BACKEND_UNAVAILABLE")
-            status,steps=run_batch(req,workspace.policy,backend)
+            status,steps=run_batch(req,policy,backend)
             artifacts=[]
             rows=[]
             truncated=False

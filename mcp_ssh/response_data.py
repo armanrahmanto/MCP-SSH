@@ -18,7 +18,7 @@ def validate_action_response(tool, action, response):
         return
     if not Draft202012Validator(schema).is_valid(data):
         raise ContractError("invalid action response data")
-    if tool in ("execute", "validate"):
+    if tool in ("execute", "validate") and action == "run":
         if status == "accepted" and not data.get("job_id"):
             raise ContractError("accepted execution requires job id")
         if status == "ok" and (not data.get("steps") or any(s["status"] != "ok" or s["exit_code"] != 0 for s in data["steps"])):
@@ -29,3 +29,4 @@ def validate_action_response(tool, action, response):
             raise ContractError("missing git success evidence")
     if tool == "patch" and status == "ok" and data["rollback"] != "not_needed":
         raise ContractError("successful patch cannot report rollback")
+

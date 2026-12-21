@@ -10,6 +10,7 @@ from .dispatcher import Dispatcher
 from .changes import ChangeService
 from .router import Router, build_mcp
 from .workspace_admin import WorkspaceAdmin
+from .command_approval import CommandApproval
 from .git_service import GitService
 from .git_adapter import GitAdapter
 from .trusted_remote import remote_adapter_factory
@@ -17,7 +18,7 @@ from .jobs import JobService
 from .checkpoints import CheckpointService
 
 
-def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None):
+def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None, command_approval_epoch=None):
     if os.getuid() == 0:
         raise PermissionError("non-root service required")
     registry = Registry(workspaces)
@@ -48,19 +49,20 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
     if git_adapter_factory is None:
         git_adapter_factory = lambda principal, workspace_id, workspace: GitAdapter(backend(principal, workspace_id, workspace))
     git = GitService(registry, ledger, locks, git_adapter_factory, validated or ledger.validated)
-    execution = Dispatcher(registry, ledger, locks, backend)
+    approval = CommandApproval(registry, ledger, command_approval_epoch)
+    execution = Dispatcher(registry, ledger, locks, backend, approval)
     changes = ChangeService(registry, ledger, locks, backend, profiles)
     jobs = JobService(registry, ledger, locks, state / "jobs", execution, changes)
     checkpoints = CheckpointService(registry, ledger, locks, memory_targets)
     return Router(ContextService(registry, locks), execution, changes, git=git, jobs=jobs, checkpoints=checkpoints,
-                  artifact_store=backend.store, registry=registry, workspace_admin=WorkspaceAdmin())
+                  artifact_store=backend.store, registry=registry, workspace_admin=WorkspaceAdmin(), command_approval=approval)
 
 
-def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None):
+def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None, command_approval_epoch=None):
     """Principal and workspace configuration must come from trusted host."""
     if not principal:
         raise ValueError("authenticated principal required")
     return build_mcp(compose(workspaces, profiles, state_directory, delegated_root,
                              git_adapter_factory=git_adapter_factory, validated=validated,
-                             remote_targets=remote_targets, memory_targets=memory_targets), principal)
+                             remote_targets=remote_targets, memory_targets=memory_targets, command_approval_epoch=command_approval_epoch), principal)
 
