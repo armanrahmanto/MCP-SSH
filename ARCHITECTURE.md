@@ -9,7 +9,7 @@ All mutations require workspace ID, request ID (idempotency key), expected revis
 - patch: unified diff or structured edits, expected file hashes, dry run, atomic transaction, optional validation pipeline; reject stale edits; rollback only transaction-owned changes.
 - execute: ordered argv steps, per-step timeout, fail-fast by default, bounded stdout/stderr; no shell interpolation by default.
 - validate: configured compile/lint/test pipelines, machine-readable failures and full log handles.
-- git: status/diff/branch/commit/push; explicit publish action, expected head, no force push, no implicit merge outside authorized policy.
+- git: status/diff/branch/commit/push; explicit publish action, expected head, no force push, no implicit merge outside authorized policy. Status is available for every authorized Git workspace, independent of remote credentials. Sync uses an owner-configured repo/base branch, exact GitHub head, clean worktree, and fast-forward only; network fetch uses disposable trusted bare state, importing the verified bundle within the existing sandbox. Registration can grant persistent pull-only permission using the existing GitHub identity; PR/CI/merge stay with GitHub connector and direct publication remains separately authorized.
 - job: start/status/result/cancel for long-running tasks; durable state, process group cancellation, bounded concurrency.
 - checkpoint: persist task progress, revision, evidence and next step; optional MCP Memory integration with explicit project identity and failure reporting.
 ## Workflow

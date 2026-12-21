@@ -5,6 +5,7 @@ import re
 from .revision import snapshot
 from .contracts import ContractError
 from .artifacts import redact
+from .git_adapter import GitAdapter, SyncRejected
 
 class GitWorkflow:
     def __init__(self,adapter,validated):
@@ -17,16 +18,40 @@ class GitWorkflow:
         revision=snapshot(root)
         def response(status,code,**data):
             return dict(status=status,summary=code,data=data)
-        if action!="review" and revision!=req["expected_revision"]:
+        if action not in ("review","status") and revision!=req["expected_revision"]:
             return response("conflict","STALE_REVISION")
         git=self.adapter
+        if action=="status":
+            data=git.status()
+            if snapshot(root)!=revision:
+                return response("conflict","STALE_REVISION")
+            return response("ok","ok",**data)
         head=git.head()
+        if action=="sync":
+            data=git.status()
+            if not data["sync_configured"]:
+                return response("failed","REMOTE_NOT_CONFIGURED")
+            if data["dirty"]:
+                return response("conflict","DIRTY_WORKTREE")
+            if data["branch"]!=git.base_branch:
+                return response("conflict","BASE_BRANCH_REQUIRED")
+            try:
+                git.sync(payload["expected_remote_head"])
+            except SyncRejected as exc:
+                return response("conflict",str(exc))
+            if git.head()!=payload["expected_remote_head"]:
+                raise RuntimeError("sync not verified")
+            return response("ok","ok",head=git.head(),remote_head=payload["expected_remote_head"])
         if action=="branch":
             name=payload["name"]
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_/-]{0,127}",name) or "//" in name or name.endswith("/"):
                 raise ContractError("invalid branch")
             git.branch(name)
             return response("ok","ok",head=git.head())
+        if isinstance(git,GitAdapter) and git.remote_reader is None:
+            return response("failed","REMOTE_NOT_CONFIGURED")
+        if action in ("push","publish") and isinstance(git,GitAdapter) and git.publisher is None:
+            return response("denied","PUBLICATION_NOT_AUTHORIZED")
         remote=git.remote_head()
         diff=git.review_diff(remote)
         if not isinstance(diff,str) or len(diff.encode())>12000 or redact(diff)!=diff:

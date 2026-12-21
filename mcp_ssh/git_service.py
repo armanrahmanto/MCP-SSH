@@ -29,11 +29,13 @@ class GitService:
             workspace = self.registry.authorize(principal, req["workspace_id"])
         except PermissionError:
             return envelope("denied", "DENIED")
+        if "git_read" not in workspace.policy.groups or "git" not in workspace.policy.executables:
+            return envelope("denied","GIT_NOT_AUTHORIZED")
         root = workspace.root
         if self.lock_root.is_relative_to(root) or root.is_relative_to(self.lock_root):
             return envelope("denied", "STATE_OVERLAP")
         lock = self.lock_root / hashlib.sha256(str(root).encode()).hexdigest()
-        mutation = req["action"] != "review"
+        mutation = req["action"] not in ("review","status")
         try:
             lock.mkdir(mode=0o700, exist_ok=True)
             with execution_lock(lock):
@@ -52,7 +54,7 @@ class GitService:
                         self.ledger.finish(principal, "git", req, result)
                     return result
                 except Exception:
-                    return envelope("failed", "RECONCILIATION_REQUIRED" if mutation else "REVIEW_UNAVAILABLE")
+                    return envelope("failed", "RECONCILIATION_REQUIRED" if mutation else ("STATUS_UNAVAILABLE" if req["action"]=="status" else "REVIEW_UNAVAILABLE"))
         except ReplayConflict:
             return envelope("conflict", "REPLAY_CONFLICT")
         except Exception:

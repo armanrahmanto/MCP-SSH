@@ -22,12 +22,14 @@ class WorkspaceManagerTests(unittest.TestCase):
                  patch.object(wm, "verify_mount"), patch.object(wm, "identity"), \
                  patch.object(wm, "git"), patch.object(wm, "clean"), patch.object(wm, "volume"), \
                  patch.object(wm, "remote_ref") as remote, \
+                 patch.object(wm,"approved_target",return_value={"url":"https://github.com/owner/Example.git","branch":"main","allow_push":False}), \
                  patch.object(wm, "git_text", return_value="abc123"), \
                  patch.object(wm, "activate") as activate:
                 wm.add(config, args)
             remote.assert_not_called()
             self.assertEqual(config["workspaces"]["example"]["root"], str(root))
             self.assertEqual(config["profiles"]["example"], {})
+            self.assertFalse(config["remote_targets"]["example"]["allow_push"])
             activate.assert_called_once()
 
     def test_activation_failure_restores_config_and_drop_in(self):

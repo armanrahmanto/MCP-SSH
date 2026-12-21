@@ -16,6 +16,8 @@ RELEASE = Path("/opt/mcp-ssh-v2-stage")
 CONFIG = RELEASE / "mcp-tunnel.json"
 SERVICE = "mcp-tunnel.service"
 USER = "mcpdev"
+SSH_KEY = Path("/home/mcpdev/.ssh/id_github_workspace")
+SSH_HOSTS = Path("/home/mcpdev/.ssh/known_hosts")
 UNITS = Path("/etc/systemd/system")
 PROTECTED = {"state", "pilot", "mcp-ssh"}
 
@@ -195,6 +197,50 @@ def remote_ref(repo, branch):
     fail("GitHub access unavailable for mcpdev. Configure read access once, or use --source with a fetched checkout.")
 
 
+def approved_target(repo, branch):
+    """Use the already provisioned GitHub identity, never copy credentials."""
+    urls=repo_urls(repo)
+    if SSH_KEY.is_file() and SSH_HOSTS.is_file():
+        ssh=(f"/usr/bin/ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes "
+             f"-o IdentityAgent=none -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null "
+             f"-o UserKnownHostsFile={SSH_HOSTS} -i {SSH_KEY}")
+        url=f"ssh://git@github.com/{repo}.git"
+        try:
+            run("runuser","-u",USER,"--","env","-i","PATH=/usr/bin:/bin","HOME=/home/mcpdev","GIT_TERMINAL_PROMPT=0","GIT_CONFIG_NOSYSTEM=1",
+                "GIT_CONFIG_GLOBAL=/dev/null",f"GIT_SSH_COMMAND={ssh}",
+                "/usr/bin/git","ls-remote","--exit-code","--refs",url,f"refs/heads/{branch}",capture=True,cwd="/home/mcpdev")
+            return dict(url=url,branch=branch,ssh_identity=str(SSH_KEY),ssh_known_hosts=str(SSH_HOSTS),allow_push=False)
+        except subprocess.CalledProcessError:
+            pass
+    try:
+        run("runuser","-u",USER,"--","env","-i","PATH=/usr/bin:/bin","HOME=/home/mcpdev","GIT_TERMINAL_PROMPT=0","GIT_CONFIG_NOSYSTEM=1",
+            "GIT_CONFIG_GLOBAL=/dev/null","/usr/bin/git","-c","credential.helper=","ls-remote",
+            "--exit-code","--refs",urls[1],f"refs/heads/{branch}",capture=True,cwd="/home/mcpdev")
+        return dict(url=urls[1],branch=branch,allow_push=False)
+    except subprocess.CalledProcessError:
+        return None
+
+
+def enable_git(config, key, repo, branch):
+    root,image,_,drop=registered(config,key)
+    verify_mount(root,image)
+    # Repository and base branch are supplied by the owner, not trusted from the mutable checkout.
+    identity(root,repo)
+    git("check-ref-format","--branch",branch,capture=True)
+    target=approved_target(repo,branch)
+    if target is None:
+        fail("No verified GitHub read access for existing identity; workspace unchanged")
+    previous=config.get("remote_targets",{}).get(key)
+    if previous==target:
+        print(f"Already enabled: {key} ({branch})")
+        return
+    if previous and previous.get("allow_push",True):
+        fail("Existing publication authorization must be changed explicitly by owner")
+    config.setdefault("remote_targets",{})[key]=target
+    activate(config,drop,drop.read_text() if drop.exists() else None)
+    print(f"Git sync enabled: {key} ({branch}); GitHub connector remains publication authority")
+
+
 def add(config, args):
     key = workspace_id(args.id or args.repo.split("/")[-1].lower())
     repo_urls(args.repo)
@@ -210,7 +256,7 @@ def add(config, args):
         if config["workspaces"][key]["root"] != str(root):
             fail("Workspace ID already used elsewhere")
         verify_mount(root, image)
-        identity(root, args.repo, args.branch)
+        identity(root, args.repo)
         print(f"Already registered: {key}")
         return
     if root.is_dir() and mounted(root) and (root / ".git").is_dir():
@@ -246,6 +292,11 @@ def add(config, args):
         "root": str(root), "groups": ["python", "inspection", "git_read"],
         "executables": ["python3", "ls", "cat", "rg", "git"]}
     config.setdefault("profiles", {})[key] = {}
+    target=approved_target(args.repo,args.branch)
+    if target:
+        config.setdefault("remote_targets",{})[key]=target
+    else:
+        print("Note: Git sync not enabled; verify GitHub access using workspace enable-git.")
     activate(config, drop, f"[Service]\nRequiresMountsFor={root}\n")
     print(f"Registered: {key} — {git_text('-C', root, 'rev-parse', '--short', 'HEAD')}")
 
@@ -291,6 +342,10 @@ def main():
     sub.add_parser("list")
     for name in ("status", "sync", "remove"):
         sub.add_parser(name).add_argument("id")
+    enable=sub.add_parser("enable-git")
+    enable.add_argument("id")
+    enable.add_argument("repo",metavar="OWNER/REPO")
+    enable.add_argument("branch")
     args = parser.parse_args()
     if os.geteuid() != 0:
         fail("Run workspace as root")
@@ -317,12 +372,15 @@ def main():
                 add(config, args)
             elif args.action == "sync":
                 sync(config, args.id)
+            elif args.action == "enable-git":
+                enable_git(config,args.id,args.repo,args.branch)
             else:
                 if args.id in PROTECTED:
                     fail("Baseline workspace cannot be removed")
                 root, _, _, drop = registered(config, args.id)
                 del config["workspaces"][args.id]
                 config.get("profiles", {}).pop(args.id, None)
+                config.get("remote_targets", {}).pop(args.id, None)
                 activate(config, drop, None)
                 print(f"Access removed: {args.id}. Data and volume retained at {root}")
 
