@@ -65,5 +65,33 @@ class LocalReviewTests(unittest.TestCase):
             self.assertEqual((root/"ignored.txt").read_text(),"ignore")
             self.assertEqual(call("switch",{"name":"feature"})["status"],"ok")
             self.assertTrue((root/"new.txt").is_file())
+            (root/"large.txt").write_text("".join(f"large line {i:05d} content\n" for i in range(3000)))
+            before = snapshot(root)
+            large = call("review", {})
+            self.assertEqual(large["status"], "ok", large)
+            self.assertTrue(large["truncated"])
+            self.assertEqual(large["data"]["diff"], "")
+            artifact = large["artifacts"][0]
+            offset, chunks = 0, []
+            while offset is not None:
+                chunk, offset, truncated = adapter.backend.artifact_store.read("p", "w", artifact["id"], offset)
+                self.assertFalse(truncated)
+                chunks.append(chunk)
+            self.assertEqual(b"".join(chunks).decode(), adapter.review_diff())
+            self.assertEqual(snapshot(root), before)
+            with self.assertRaises(PermissionError):
+                adapter.backend.artifact_store.read("other", "w", artifact["id"])
+            self.assertEqual(call("commit", {"message":"large reviewed", "review_id":large["data"]["review_id"]})["status"], "ok")
             (root/"secret.txt").write_text("password=abc123\n")
             self.assertEqual(call("review",{})["summary"],"DIFF_HASH_OR_REDACTION_FAILED")
+            (root/"secret.txt").unlink()
+            (root/"oversize.txt").write_text("x"*300000+"\n")
+            before=snapshot(root)
+            self.assertEqual(call("review",{})["summary"],"DIFF_TOO_LARGE")
+            self.assertEqual(snapshot(root),before)
+            (root/"oversize.txt").unlink()
+            (root/"encoding.txt").write_bytes(b"invalid \xff\n")
+            self.assertEqual(call("review",{})["summary"],"DIFF_ENCODING_UNSUPPORTED")
+            # Only the exported large review remains; internal Git captures are freed.
+            with adapter.backend.artifact_store.connect() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM logs").fetchone()[0],1)

@@ -52,3 +52,8 @@ class ArtifactStore:
             raise PermissionError("artifact unavailable")
         chunk,total,truncated = row
         return chunk, (offset+len(chunk) if offset+len(chunk)<total else None), bool(truncated)
+    def discard(self, principal, workspace, keys):
+        """Remove only caller-owned internal captures that were never exposed."""
+        with self.connect() as db:
+            db.executemany("DELETE FROM logs WHERE id=? AND principal=? AND workspace=?",
+                           ((key,principal,workspace) for key in keys))
