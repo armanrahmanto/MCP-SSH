@@ -77,7 +77,7 @@ from pathlib import Path
 path=Path(sys.argv[1])
 cfg=json.loads(path.read_text())
 assert set(cfg["workspaces"])=={"pilot"} and not cfg["remote_targets"]
-cfg["workspaces"]["mcp-ssh"]={"root":sys.argv[2],"groups":["python","inspection","git_read"],"executables":["python3","ls","cat","rg","git"]}
+cfg["workspaces"]["mcp-ssh"]={"root":sys.argv[2],"groups":["python","inspection","git_read"],"executables":["python", "python3","ls","cat","rg","git"]}
 cfg["profiles"]["mcp-ssh"]={"unit":[{"argv":["python3","-B","-m","unittest","discover","-s","tests"]}]}
 with tempfile.NamedTemporaryFile(mode="w",dir=path.parent,delete=False) as out:
     json.dump(cfg,out,indent=2); out.write("\n"); os.fchmod(out.fileno(),0o644)
