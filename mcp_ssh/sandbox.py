@@ -17,7 +17,7 @@ class SandboxUnavailable(RuntimeError):
     pass
 
 class BubblewrapBackend:
-    def __init__(self, workspace, *, executable="/usr/bin/bwrap", output_limit=4096, delegated_root=None, artifact_store=None, principal=None, workspace_id=None, secrets=(), lock_directory=None):
+    def __init__(self, workspace, *, executable="/usr/bin/bwrap", output_limit=4096, delegated_root=None, artifact_store=None, principal=None, workspace_id=None, secrets=(), lock_directory=None, cache=None):
         self.root = Path(workspace).resolve(strict=True)
         self.executable = Path(executable)
         if not self.root.is_dir() or self.root == Path("/") or not self.executable.is_absolute() or not self.executable.is_file() or not os.access(self.executable, os.X_OK):
@@ -31,6 +31,7 @@ class BubblewrapBackend:
         self.workspace_id = workspace_id
         self.secrets = tuple(secrets)
         self.lock_directory = lock_directory
+        self.cache = cache
 
     def command(self, argv, cwd):
         target = (self.root / cwd).resolve(strict=True)
@@ -46,6 +47,9 @@ class BubblewrapBackend:
                 cmd += ["--symlink", os.readlink(path), path]
             elif os.path.isdir(path):
                 cmd += ["--ro-bind", path, path]
+        if self.cache is not None:
+            from .cache import cache_arguments
+            cmd += cache_arguments(self.cache)
         return cmd + ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
                       "--bind", str(self.root), "/workspace", "--chdir", str(Path("/workspace") / relative),
                       "--", *argv]
@@ -62,6 +66,8 @@ class BubblewrapBackend:
         try:
             with execution_lock(self.lock_directory):
                 check_volume(self.root)
+                if self.cache is not None:
+                    check_volume(self.cache)
                 with CgroupGuard(self.delegated_root) as guard:
                     return self._capture(guard.launcher_args(self.command(argv, cwd)), timeout_s)
         finally:
