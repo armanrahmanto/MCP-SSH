@@ -5,7 +5,7 @@ import re
 from .revision import snapshot
 from .contracts import ContractError
 from .artifacts import redact
-from .git_adapter import GitAdapter, SyncRejected
+from .git_adapter import GitAdapter, SyncRejected, DiffUnavailable, MAX_DIFF_BYTES
 
 class GitWorkflow:
     def __init__(self,adapter,validated):
@@ -77,10 +77,16 @@ class GitWorkflow:
             base=remote
         try:
             diff=git.review_diff(base)
+        except DiffUnavailable as exc:
+            return response("failed",str(exc))
         except RuntimeError:
             return response("failed","DIFF_UNAVAILABLE")
-        if not isinstance(diff,str) or len(diff.encode())>12000 or redact(diff)!=diff:
-            return response("failed","DIFF_UNAVAILABLE")
+        if not isinstance(diff,str):
+            return response("failed","DIFF_INVALID")
+        if len(diff.encode())>MAX_DIFF_BYTES:
+            return response("failed","DIFF_TOO_LARGE")
+        if redact(diff)!=diff:
+            return response("failed","DIFF_REDACTED")
         if snapshot(root)!=revision:
             return response("conflict","STALE_REVISION")
         review=self.review_id(principal,workspace,revision,head,base,diff)
