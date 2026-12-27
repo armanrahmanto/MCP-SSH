@@ -51,3 +51,7 @@ Raise bounded review to 256 KiB, retain full digest and revision validation, ret
 
 ## Git review reliability audit candidate — 2026-12-27 WIB
 Following PR #59, exercise actual disposable Git review, paginated large diff, unchanged revision, scope isolation and reviewed commit. Bound Python capture while Git emits its diff (256 KiB + one byte), classify oversize and non-UTF-8, reject missing, malformed or non-progressing artifact pages, retain digest/redaction checks. Release only internal Git capture artifacts after consumption; do not evict previously exposed artifacts or job evidence to make room. Existing quota rejection remains, with DIFF_ARTIFACT_QUOTA for exported diff save; a full historical store still needs owner-managed retention. Local focused tests 13/13 passed (capacity 7, scoped discard 1, real Git workflow 1, capture 4); full CI and actual VPS sandbox/connector acceptance pending. Conservative credential redaction may still reject benign token/password assignments; no bypass introduced. No schema expansion or production changes.
+
+
+## WANUSADA command access — 2026-12-27
+Owner applied workspace-only static Rust grants after native approval was unavailable. Actual connector version probes 4/4 exit zero; offline cargo check failed on missing askama, not command authorization. See WORKSPACE_ADMIN.md for reusable owner procedure. PostgreSQL direct command support and dependency provisioning remain separate blockers. Documentation only; no backend change or deployment by agent.

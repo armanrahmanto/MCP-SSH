@@ -31,3 +31,62 @@ When execute/run returns COMMAND_APPROVAL_REQUIRED, call execute/authorize with 
 3. After reviewing, git/commit with message, review_id, same base_head (if supplied), and current revision. Local commit is not a GitHub push.
 4. Use the GitHub connector to create the feature branch/commit from that base with the reviewed file contents and deletions, verify diff, and create/review/merge PR. Connector commit SHA may differ from local commit. Do not force sync a divergent local feature branch.
 5. Use git/switch with the existing base branch name and current revision, then git/sync with exact new GitHub base head. The local feature branch remains intact; ignored files are never overwritten by switch.
+
+
+## Owner fallback: grant static commands in one maintenance operation
+
+Use this when native approval returns USER_APPROVAL_UNAVAILABLE. Do not retry elicitation repeatedly. COMMAND_NOT_APPROVABLE_OR_INSTALLED also means the command may be absent from the curated policy, even when installed. Read the deployed command_policy.py GROUPS and USER_APPROVABLE first. Static permission requires both the group and executable name; adding a name alone cannot enable an unknown command. Do not grant shells, sudo or unrestricted network access.
+
+For the standard v2 stage deployment, the owner can run the following as root when all MCP jobs and other administrative operations are idle. Adapt the workspace, group and executable names to the reviewed deployed policy. This example grants Rust only to WANUSADA. It preserves other workspaces and the approval epoch.
+
+```bash
+bash <<'BASH'
+set -Eeuo pipefail
+CFG=/opt/mcp-ssh-v2-stage/mcp-tunnel.json
+WS=wanusada
+GROUP=rust
+COMMANDS=(cargo rustc rustfmt)
+test -f "$CFG"
+for cmd in "${COMMANDS[@]}"; do
+    runuser -u mcpdev -- env PATH=/usr/bin:/bin which "$cmd"
+done
+BACKUP=$(mktemp "${CFG}.backup.XXXXXX")
+cp -a "$CFG" "$BACKUP"
+python3 - "$CFG" "$WS" "$GROUP" "${COMMANDS[@]}" <<'PY'
+import json, os, stat, sys, tempfile
+from pathlib import Path
+p = Path(sys.argv[1])
+ws, group, *commands = sys.argv[2:]
+s = p.lstat()
+assert stat.S_ISREG(s.st_mode) and s.st_uid == 0 and not s.st_mode & 0o022
+data = json.loads(p.read_text())
+w = data["workspaces"][ws]
+w["groups"] = sorted(set(w["groups"]) | {group})
+w["executables"] = sorted(set(w["executables"]) | set(commands))
+fd, tmp = tempfile.mkstemp(dir=p.parent)
+try:
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+        os.fchown(f.fileno(), s.st_uid, s.st_gid)
+        os.fchmod(f.fileno(), stat.S_IMODE(s.st_mode))
+    os.replace(tmp, p)
+finally:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+PY
+if ! systemctl restart mcp-tunnel.service ||
+   ! systemctl is-active --quiet mcp-tunnel.service; then
+    cp -a "$BACKUP" "$CFG"
+    systemctl restart mcp-tunnel.service
+    exit 1
+fi
+echo "CONFIG UPDATED; backup: $BACKUP"
+BASH
+```
+
+After reconnect, inspect the workspace for its current revision and run one execute batch with fresh request ID and that expected_revision: cargo --version, rustc --version, rustfmt --version, cargo clippy --version. Require exit code zero for each. Then run cargo check --workspace --offline to distinguish dependency/cache problems from permission failures. Service active alone is not acceptance. If the connector smoke fails due to the policy change, owner restores the backup and restarts during an idle window. To revoke static permissions remove only the intended names/group (preserve other required commands); existing interactive grants are separate and epoch changes revoke them globally.
+
+Clippy uses cargo clippy, not a separate cargo-clippy grant. pg_isready is not in the current reviewed groups or curated approval list; installation alone is insufficient and direct support requires a reviewed policy change. Do not bypass this through an interpreter. Missing offline dependencies require separate owner-approved dependency provisioning, not broader command or network privileges.
+
+Verified incident (2026-12-27): WANUSADA static Rust policy applied by owner; actual connector version checks 4/4 exit zero, Cargo/rustc 1.93.1, rustfmt 1.8.0, Clippy 0.1.93. Offline cargo check reached Cargo but failed on missing askama. No build success or PostgreSQL access claimed.
