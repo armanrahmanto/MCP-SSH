@@ -21,7 +21,7 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual(store.read("a","w",item["id"],0,4),(b"1234",4,True))
             self.assertEqual(store.read("a","w",item["id"],4,4),(b"5678",None,True))
             with self.assertRaises(ArtifactQuota):
-                store.save("b","w",b"12345")
+                store.save("a","w",b"12345")
     def test_redact_before_clipping(self):
         with tempfile.TemporaryDirectory() as root:
             store=ArtifactStore(root,quota=64,max_log=8)
