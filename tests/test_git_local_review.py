@@ -66,4 +66,4 @@ class LocalReviewTests(unittest.TestCase):
             self.assertEqual(call("switch",{"name":"feature"})["status"],"ok")
             self.assertTrue((root/"new.txt").is_file())
             (root/"secret.txt").write_text("password=abc123\n")
-            self.assertEqual(call("review",{})["summary"],"DIFF_UNAVAILABLE")
+            self.assertEqual(call("review",{})["summary"],"DIFF_HASH_OR_REDACTION_FAILED")
