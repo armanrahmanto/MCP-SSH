@@ -64,7 +64,7 @@ for unit in mcp-ssh-v2-stage mcp-tunnel; do
   "state_directory": "$data/state",
   "delegated_root": "/sys/fs/cgroup/system.slice/$unit.service/mcp-ssh-steps",
   "workspaces": {
-    "pilot": {"root": "$data/pilot", "groups": ["python", "inspection", "git_read"], "executables": ["python3", "ls", "cat", "rg", "git"]}
+    "pilot": {"root": "$data/pilot", "groups": ["python", "inspection", "git_read"], "executables": ["python", "python3", "ls", "cat", "rg", "git"]}
   },
   "profiles": {"pilot": {"unit": [{"argv": ["python3", "-B", "-m", "unittest", "discover"]}]}},
   "remote_targets": {}
