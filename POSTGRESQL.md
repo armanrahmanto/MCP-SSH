@@ -124,3 +124,19 @@ for Debian pg_ctlcluster's startup checks; the application still has access
 only to its own database. Do not change the main cluster or its PID file.
 On an already-running instance, external_pid_file changes require a dedicated
 cluster restart during an idle maintenance window; never restart main.
+
+## Recorded runtime evidence — WANUSADA
+Owner first-time provisioning succeeded after correcting systemd PID recognition
+and the PostgreSQL owner-only template1 startup probe. The dedicated runtime
+fixture passed (2.038s). Existing cluster was then restarted with the persistent
+PID file and 60s timeout; production main PID did not change. Actual MCP
+WANUSADA execute passed psql/pg_isready, expected database and role, SQL migration
+fixture with rollback and absence of leftover table, and default host
+socket/TCP denial. Elevated login and template1 attempts were rejected. A real
+non-opted-in Forex-EA-Lab sandbox had no database environment or reachable
+WANUSADA socket. Workspace revision unchanged. After dedicated restart, real
+MCP psql worked again. This proves single-workspace socket access and opt-out
+isolation, not multiple opted-in clusters, reboot, or all client integrations.
+SQLx application build requires a usable Rust C linker; cargo sqlx is not
+installed and first application build failed because cc was absent. GCC retry
+must be verified separately. No live production database changes.
