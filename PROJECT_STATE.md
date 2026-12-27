@@ -58,3 +58,6 @@ Owner applied workspace-only static Rust grants after native approval was unavai
 
 ## Persistent cache candidate
 WANUSADA snapshot hardlink failure reported after offline Cargo build. Candidate separates administrator-provisioned cache from source using existing sandbox and disk guard; snapshot unchanged. See CACHE.md. CI and owner runtime migration/validation pending; no VPS changes.
+
+## Persistent cache hardening follow-up
+PR #62 merged at 0edceea. Follow-up isolates writable work from administrator vendor mount, makes formal validation use clean bounded scratch, and documents non-destructive WANUSADA migration and runtime acceptance. Source snapshot unchanged. Focused local cache tests 5/5 PASS and Python compileall PASS. CI and actual owner-side provisioning/restart/connector smoke remain pending.

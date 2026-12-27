@@ -1,5 +1,6 @@
 """Patch and validation service using existing registry, lock, ledger and batch."""
 import hashlib
+from contextlib import nullcontext
 from pathlib import Path
 from .contracts import validate_request,ContractError
 from .response_data import validate_action_response
@@ -71,16 +72,20 @@ class ChangeService:
                             if not dry:
                                 self.ledger.finish(principal,tool,req,result)
                             return result
-                        if tool=="patch":
-                            change=apply_edits(root,req,workspace.policy,backend,profiles)
-                            status=change["status"]
-                            data={k:change[k] for k in ("changed_paths","rollback")}
-                            steps=change.get("steps",[])
-                            patch_validated=bool(steps) and status=="ok"
-                        else:
-                            execution=dict(req,action="run",payload={"steps":profiles[payload["profile"]]})
-                            status,steps=run_batch(execution,workspace.policy,backend)
-                            data={"steps":[]}
+                        # Formal validation must not reuse writable execution artifacts.
+                        isolated = (not dry and workspace.cache is not None and
+                                    (tool == "validate" or payload.get("validation_profile")))
+                        with backend.clean_validation() if isolated else nullcontext():
+                            if tool=="patch":
+                                change=apply_edits(root,req,workspace.policy,backend,profiles)
+                                status=change["status"]
+                                data={k:change[k] for k in ("changed_paths","rollback")}
+                                steps=change.get("steps",[])
+                                patch_validated=bool(steps) and status=="ok"
+                            else:
+                                execution=dict(req,action="run",payload={"steps":profiles[payload["profile"]]})
+                                status,steps=run_batch(execution,workspace.policy,backend)
+                                data={"steps":[]}
                         for i,s in enumerate(steps):
                             out,err=(redact(v).encode()[:512].decode("utf-8","ignore") for v in (s.stdout,s.stderr))
                             cut=s.truncated or out!=s.stdout or err!=s.stderr

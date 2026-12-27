@@ -1,5 +1,6 @@
 """Linux bubblewrap backend; no unsandboxed fallback."""
 import os
+from contextlib import contextmanager
 import selectors
 import signal
 import subprocess
@@ -32,6 +33,20 @@ class BubblewrapBackend:
         self.secrets = tuple(secrets)
         self.lock_directory = lock_directory
         self.cache = cache
+        self.validation_scratch = None
+
+    @contextmanager
+    def clean_validation(self):
+        if self.cache is None:
+            yield
+            return
+        from .cache import clean_cache
+        with clean_cache(self.cache) as scratch:
+            self.validation_scratch = scratch
+            try:
+                yield
+            finally:
+                self.validation_scratch = None
 
     def command(self, argv, cwd):
         target = (self.root / cwd).resolve(strict=True)
@@ -49,7 +64,7 @@ class BubblewrapBackend:
                 cmd += ["--ro-bind", path, path]
         if self.cache is not None:
             from .cache import cache_arguments
-            cmd += cache_arguments(self.cache)
+            cmd += cache_arguments(self.cache, self.validation_scratch)
         return cmd + ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
                       "--bind", str(self.root), "/workspace", "--chdir", str(Path("/workspace") / relative),
                       "--", *argv]
