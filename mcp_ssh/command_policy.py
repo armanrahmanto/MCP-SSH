@@ -10,6 +10,7 @@ GROUPS = {
     "native": frozenset("gcc g++ clang clang++ make cmake ninja".split()),
     "jvm": frozenset("java javac kotlinc gradle".split()),
     "inspection": frozenset("rg grep find ls cat head tail wc pwd df free uname".split()),
+    "postgresql": frozenset({"psql", "pg_isready"}),
     "security": frozenset({"gitleaks"}),
     "git_read": frozenset({"git"}),
 }
