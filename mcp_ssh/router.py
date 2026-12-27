@@ -75,7 +75,7 @@ def build_mcp(router,principal):
     # Keep the wire envelope and runtime validator unchanged. Publish the same
     # action-specific contract via tools/list instead of an untyped dictionary.
     descriptions = {
-        "workspace": "inspect: payload {paths?,queries?,include_rules?}; revision is a workspace snapshot, not Git HEAD. catalog: payload {} (workspace_id any); provision: payload {} (approved workspace_id, creates workspace and enables pull-only Git); provision_status: payload {} (same workspace_id, latest result). Owner must install admin socket and approve repository once.",
+        "workspace": "inspect: payload {paths?,queries?,include_rules?}; head/dirty come from authorized Git status; null means unknown. revision is a workspace snapshot, not Git HEAD. catalog: payload {} (workspace_id any); provision: payload {} (approved workspace_id, creates workspace and enables pull-only Git); provision_status: payload {} (same workspace_id, latest result). Owner must install admin socket and approve repository once.",
         "inspect": "query: payload {ranges?:[{path,start_line,end_line}],symbols?,text?,dependencies?,cursor?}; artifact: payload {id,offset?,limit?}.",
         "execute": "run: payload {steps:[{argv,cwd?,timeout_s?}],fail_fast?,mode?}; expected_revision required. authorize: payload {commands:[name,...]} prompts user for persistent exact execute permissions, no execution; requires owner-enabled trusted client.",
         "patch": "apply/dry_run: payload {edits,expected_hashes,validation_profile?}; unified diff not implemented. expected_revision required for apply. Hashes map paths to SHA256 or null for absent files.",

@@ -10,6 +10,9 @@ from .response_data import validate_action_response
 from .revision import snapshot
 
 
+def git_read_allowed(workspace):
+    return "git_read" in workspace.policy.groups and "git" in workspace.policy.executables
+
 class GitService:
     def __init__(self, registry, ledger, lock_root, adapter_factory, validated):
         self.registry, self.ledger = registry, ledger
@@ -29,7 +32,7 @@ class GitService:
             workspace = self.registry.authorize(principal, req["workspace_id"])
         except PermissionError:
             return envelope("denied", "DENIED")
-        if "git_read" not in workspace.policy.groups or "git" not in workspace.policy.executables:
+        if not git_read_allowed(workspace):
             return envelope("denied","GIT_NOT_AUTHORIZED")
         root = workspace.root
         if self.lock_root.is_relative_to(root) or root.is_relative_to(self.lock_root):

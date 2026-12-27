@@ -9,10 +9,12 @@ from .disk_guard import execution_lock
 from .revision import snapshot
 from .resources import ResourceUnavailable
 from .artifacts import redact
+from .git_service import git_read_allowed
 
 class ContextService:
-    def __init__(self,registry,lock_root):
+    def __init__(self,registry,lock_root,git_adapter_factory=None):
         self.registry=registry
+        self.git_adapter_factory=git_adapter_factory
         self.lock_root=Path(lock_root).resolve(strict=True)
         if self.lock_root.stat().st_uid!=os.getuid() or self.lock_root.stat().st_mode & 0o077:
             raise PermissionError("private lock root required")
@@ -40,6 +42,14 @@ class ContextService:
                         match["content"]=redact(match["content"])
                 else:
                     data=self.context(root,payload,skipped,notices)
+                    if self.git_adapter_factory is not None and git_read_allowed(workspace):
+                        try:
+                            status=self.git_adapter_factory(principal,req["workspace_id"],workspace).status()
+                            data.update(head=status["head"],dirty=status["dirty"])
+                        except Exception:
+                            notices.append(dict(code="GIT_STATUS_UNAVAILABLE",message="Git status could not be verified; use git/status to diagnose.",severity="warning"))
+                    else:
+                        notices.append(dict(code="GIT_STATUS_UNAVAILABLE",message="Git status not configured or not authorized.",severity="info"))
                 if snapshot(root)!=before:
                     raise ResourceUnavailable("workspace changed")
                 result.update(data=data,revision=before)
@@ -54,8 +64,8 @@ class ContextService:
         validate_action_response(tool,req["action"],result)
         return result
     def context(self,root,payload,skipped,notices):
-        # Git status is deliberately conservative until trusted Git service exists.
-        data=dict(head=None,dirty=True,rules=[],excerpts=[])
+        # Null means unknown; never present an unverified status as dirty or clean.
+        data=dict(head=None,dirty=None,rules=[],excerpts=[])
         budget=12000
         def add(path,content,key,digest=None):
             nonlocal budget
