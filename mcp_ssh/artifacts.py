@@ -40,6 +40,15 @@ class ArtifactStore:
             db.execute("BEGIN IMMEDIATE")
             used = db.execute("SELECT COALESCE(SUM(length(body)),0) FROM logs").fetchone()[0]
             if used + len(body) > self.quota:
+                # Reclaim only this caller's oldest logs; never evict another scope.
+                for old_id, size in db.execute(
+                    "SELECT id,length(body) FROM logs WHERE principal=? AND workspace=? ORDER BY rowid",
+                    (principal, workspace)).fetchall():
+                    db.execute("DELETE FROM logs WHERE id=?", (old_id,))
+                    used -= size
+                    if used + len(body) <= self.quota:
+                        break
+            if used + len(body) > self.quota:
                 raise ArtifactQuota("artifact quota exceeded")
             db.execute("INSERT INTO logs VALUES (?,?,?,?,?)",(key,principal,workspace,body,int(truncated)))
         return {"id":key,"kind":"log","size_bytes":len(body),"truncated":truncated}
