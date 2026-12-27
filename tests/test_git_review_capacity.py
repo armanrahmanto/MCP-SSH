@@ -36,3 +36,21 @@ class ReviewCapacityTests(unittest.TestCase):
     def test_corruption(self):
         with self.assertRaisesRegex(DiffUnavailable, "DIFF_HASH_OR_REDACTION_FAILED"):
             self.adapter(b"a"*16000, corrupt=True).review_diff()
+
+    def test_artifact_read_failure(self):
+        adapter=self.adapter(b"a"*16000)
+        def missing(*args):
+            raise PermissionError("unavailable")
+        adapter.backend.artifact_store.read=missing
+        with self.assertRaisesRegex(DiffUnavailable,"DIFF_ARTIFACT_READ_FAILED"):
+            adapter.review_diff()
+
+    def test_invalid_pagination(self):
+        adapter=self.adapter(b"a"*16000)
+        adapter.backend.artifact_store.read=lambda *args: (b"a",0,False)
+        with self.assertRaisesRegex(DiffUnavailable,"DIFF_ARTIFACT_INCOMPLETE"):
+            adapter.review_diff()
+
+    def test_invalid_utf8(self):
+        with self.assertRaisesRegex(DiffUnavailable,"DIFF_ENCODING_UNSUPPORTED"):
+            self.adapter(b"a"*16000+b"\xff").review_diff()
