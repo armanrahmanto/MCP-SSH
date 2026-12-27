@@ -28,7 +28,7 @@ class CaptureTests(unittest.TestCase):
     def test_quota_failure(self):
         with tempfile.TemporaryDirectory() as root:
             store = ArtifactStore(root,quota=8,max_log=8)
-            store.save("other","w",b"12345678")
+            store.save("p","w",b"12345678")
             c = LogCapture(store,"p","w")
             c.feed(0,b"hello")
             self.assertTrue(c.finish()[-1])
