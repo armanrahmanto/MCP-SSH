@@ -97,3 +97,21 @@ and optional direct-command grants, then restart via the existing owner
 procedure. Stop the dedicated cluster separately; retain its data until the
 administrator explicitly decides to remove it. No production cluster
 configuration changes are required.
+
+## WANUSADA first-time owner deployment
+
+After confirming no coding or provisioning jobs are running, execute
+`bash scripts/deploy_wanusada_postgres.sh <exact-reviewed-checkout-SHA>` as root
+from a clean reviewed clone readable by mcpdev. It is deliberately first-time
+only (refuses existing dedicated artifacts). It preserves the existing main
+cluster, provisions a separate OS account, 1 GiB ext4 image, socket-only
+PostgreSQL 18 cluster on socket port 55432, and independent systemd limits
+(256 MiB memory, 25% of one CPU, 32 tasks). It runs the real reviewed backend
+in a separate delegated temporary service before activating the existing MCP
+tunnel. On incomplete execution it retains the new data and stops the new
+cluster; if activation was attempted, it restores the previous deployment.
+An interrupted/failed provisioning must be reconciled by the owner, not
+blindly rerun. After success refresh the connector and run actual WANUSADA
+acceptance before claiming deployment success. A second opted-in workspace
+and real SQLx/Python/Node application tests remain separate acceptance gates.
+No existing database contents are copied. Production main is not restarted.
