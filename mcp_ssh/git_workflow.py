@@ -93,6 +93,20 @@ class GitWorkflow:
         if action=="review":
             if payload.get("cursor"):
                 return response("failed","CURSOR_UNAVAILABLE")
+            if len(diff.encode()) > 12000:
+                backend = getattr(git, "backend", None)
+                store = getattr(backend, "artifact_store", None)
+                if store is None:
+                    return response("failed","DIFF_ARTIFACT_UNAVAILABLE")
+                try:
+                    artifact = store.save(principal, workspace, diff.encode())
+                    if artifact["truncated"] or artifact["size_bytes"] != len(diff.encode()):
+                        return response("failed","DIFF_ARTIFACT_INCOMPLETE")
+                except Exception:
+                    return response("failed","DIFF_ARTIFACT_FAILED")
+                outcome = response("ok","ok",head=head,remote_head=remote,base_head=base,diff="",review_id=review)
+                outcome.update(artifacts=[artifact], truncated=True, next_action="inspect/artifact")
+                return outcome
             return response("ok","ok",head=head,remote_head=remote,base_head=base,diff=diff,review_id=review)
         if payload["review_id"]!=review:
             return response("conflict","STALE_REVIEW")
