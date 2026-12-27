@@ -70,7 +70,7 @@ explicit Unix socket host. Other drivers require their own socket support.
 The respective client library or CLI must already be installed in the
 sandbox. Do not override these settings with a TCP URL in project .env.
 
-## Deployment acceptance (not yet verified on VPS)
+## Deployment acceptance checklist
 
 1. Confirm dedicated cluster identity, role attributes, exact HBA/ident,
    socket ownership, resource bounds and no TCP listener before activation.
@@ -112,8 +112,8 @@ tunnel. On incomplete execution it retains the new data and stops the new
 cluster; if activation was attempted, it restores the previous deployment.
 An interrupted/failed provisioning must be reconciled by the owner, not
 blindly rerun. After success refresh the connector and run actual WANUSADA
-acceptance before claiming deployment success. A second opted-in workspace
-and real SQLx/Python/Node application tests remain separate acceptance gates.
+acceptance before claiming deployment success. A second opted-in workspace and project client tests remain separate acceptance
+gates; see the recorded evidence below for completed gates.
 No existing database contents are copied. Production main is not restarted.
 
 ### Dedicated account startup correction
@@ -137,6 +137,23 @@ non-opted-in Forex-EA-Lab sandbox had no database environment or reachable
 WANUSADA socket. Workspace revision unchanged. After dedicated restart, real
 MCP psql worked again. This proves single-workspace socket access and opt-out
 isolation, not multiple opted-in clusters, reboot, or all client integrations.
-SQLx application build requires a usable Rust C linker; cargo sqlx is not
-installed and first application build failed because cc was absent. GCC retry
-must be verified separately. No live production database changes.
+
+### Rust / SQLx application acceptance — 2026-12-27 WIB
+The real WANUSADA application started inside the MCP sandbox using
+`cargo run --offline --locked -p wanusada-core --jobs 1`. The initial missing
+`cc` blocker was resolved with temporary GCC linker/CC environment settings;
+no repository or sandbox policy changes were needed. Debug info and incremental
+compilation were disabled for this run. Earlier bounded compilation attempts
+reached their deadlines; the persistent cache retained completed work. The
+fifth bounded attempt exited 0 in 200.440s with `/ready` HTTP 200 after SQLx
+startup/migration. The application was stopped after the probe. A separate
+read-only MCP query of `public._sqlx_migrations` returned 8 successful migration
+records and zero failures (137ms), on the expected workspace database and role.
+Workspace revision remained unchanged, and the build used the locked dependency
+set. The `cargo sqlx` CLI is not installed or required for this application run.
+No production database changes or resource/timeout increases were made.
+
+WANUSADA PostgreSQL application acceptance: PASS. Python/Node PostgreSQL driver
+smokes, cross-isolation between two enabled clusters, stopped-cluster failure,
+and full VPS reboot recovery remain unverified. Do not provision or reboot the
+host solely to repeat the completed WANUSADA gates.
