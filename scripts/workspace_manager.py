@@ -290,7 +290,7 @@ def add(config, args):
             print(f"Note: {name} is absent (optional)")
     config["workspaces"][key] = {
         "root": str(root), "groups": ["python", "inspection", "git_read"],
-        "executables": ["python3", "ls", "cat", "rg", "git"]}
+        "executables": ["python", "python3", "ls", "cat", "rg", "git"]}
     config.setdefault("profiles", {})[key] = {}
     target=approved_target(args.repo,args.branch)
     if target:
