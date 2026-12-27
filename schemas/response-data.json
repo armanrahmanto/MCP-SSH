@@ -10,7 +10,7 @@
           ]
         },
         "dirty": {
-          "type": "boolean"
+          "type": ["boolean", "null"]
         },
         "rules": {
           "type": "array",
