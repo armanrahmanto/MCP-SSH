@@ -1,6 +1,8 @@
 """Local Git operations through isolated backend; remote publishing fails closed."""
 import hashlib
 import re
+import logging
+import sqlite3
 
 MAX_DIFF_BYTES = 256 * 1024
 
@@ -35,9 +37,19 @@ with tempfile.TemporaryDirectory(prefix="mcp-review-", dir="/tmp") as d:
         run("add", "-A", "--", ".", env=env)
     else:
         env = None
-    diff = run("diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", base, "--", env=env)
-    if len(diff) > int(sys.argv[3]):
-        raise ValueError("DIFF_TOO_LARGE")
+    limit = int(sys.argv[3])
+    with subprocess.Popen(git + ["diff", "--cached", "--no-ext-diff", "--no-textconv",
+                                 "--binary", base, "--"], env=env, stdout=subprocess.PIPE) as proc:
+        diff = proc.stdout.read(limit + 1)
+        if len(diff) > limit:
+            proc.kill()
+            sys.exit(20)
+        if proc.wait() != 0:
+            sys.exit(1)
+    try:
+        diff.decode("utf-8")
+    except UnicodeDecodeError:
+        sys.exit(21)
     sys.stdout.buffer.write(hashlib.sha256(diff).hexdigest().encode() + b"\n" + diff)
 """
 
@@ -48,11 +60,23 @@ class GitAdapter:
         self.publisher=publisher
         self.synchronizer=None
         self.base_branch=None
+    def _discard_capture(self,result):
+        # Internal Git results never expose their capture IDs to callers.
+        discard=getattr(getattr(self.backend,"artifact_store",None),"discard",None)
+        if discard and result.artifacts:
+            try:
+                discard(self.backend.principal,self.backend.workspace_id,
+                        [item["id"] for item in result.artifacts])
+            except (sqlite3.Error,OSError):
+                logging.getLogger(__name__).warning("Internal Git capture cleanup failed")
     def command(self,*args):
         result=self.backend.run(("git","--no-replace-objects","--no-optional-locks","-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","commit.gpgsign=false",*args),".",120)
-        if result.status!="ok" or result.exit_code!=0 or result.truncated or result.log_error:
-            raise RuntimeError("Git command failed or output incomplete")
-        return result.stdout
+        try:
+            if result.status!="ok" or result.exit_code!=0 or result.truncated or result.log_error:
+                raise RuntimeError("Git command failed or output incomplete")
+            return result.stdout
+        finally:
+            self._discard_capture(result)
     def head(self):
         head=self.command("rev-parse","HEAD").strip()
         if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}",head):
@@ -79,29 +103,41 @@ class GitAdapter:
         self.command("switch","--no-guess","--no-overwrite-ignore",name)
     def review_diff(self, base="HEAD", *, staged=False):
         result=self.backend.run(("python3","-I","-c",_REVIEW,base,"staged" if staged else "worktree",str(MAX_DIFF_BYTES)),".",120)
-        if result.status!="ok" or result.exit_code!=0 or result.log_error:
-            raise DiffUnavailable("DIFF_TOO_LARGE" if "DIFF_TOO_LARGE" in result.stderr else "DIFF_LOG_FAILED" if result.log_error else "DIFF_EXEC_FAILED")
-        raw=result.stdout.encode()
-        if result.truncated:
-            # Recover the bounded full stdout from the existing scoped artifact store.
-            stdout=next((item for item in result.artifacts if item.get("kind")=="stdout"),None)
-            store=getattr(self.backend,"artifact_store",None)
-            if not stdout or stdout.get("truncated") or not store or stdout["size_bytes"]>MAX_DIFF_BYTES+65:
-                raise DiffUnavailable("DIFF_ARTIFACT_INCOMPLETE")
-            chunks=[]
-            offset=0
-            while offset is not None:
-                chunk,offset,truncated=store.read(self.backend.principal,self.backend.workspace_id,stdout["id"],offset)
-                if truncated:
+        try:
+            if result.status!="ok" or result.exit_code!=0 or result.log_error:
+                code={20:"DIFF_TOO_LARGE",21:"DIFF_ENCODING_UNSUPPORTED"}.get(result.exit_code)
+                raise DiffUnavailable(code or ("DIFF_LOG_FAILED" if result.log_error else "DIFF_EXEC_FAILED"))
+            raw=result.stdout.encode()
+            if result.truncated:
+                stdout=next((item for item in result.artifacts if item.get("kind")=="stdout"),None)
+                store=getattr(self.backend,"artifact_store",None)
+                if not stdout or stdout.get("truncated") or not store or not 65<=stdout["size_bytes"]<=MAX_DIFF_BYTES+65:
                     raise DiffUnavailable("DIFF_ARTIFACT_INCOMPLETE")
-                chunks.append(chunk)
-            raw=b"".join(chunks)
-        digest,sep,diff=raw.partition(b"\n")
-        if not sep or len(diff)>MAX_DIFF_BYTES or hashlib.sha256(diff).hexdigest().encode()!=digest:
-            raise DiffUnavailable("DIFF_HASH_OR_REDACTION_FAILED")
-        if b"\nGIT binary patch\n" in diff:
-            raise DiffUnavailable("DIFF_BINARY_UNSUPPORTED")
-        return diff.decode("utf-8")
+                size=stdout["size_bytes"]
+                chunks=[]
+                offset=0
+                while offset is not None:
+                    try:
+                        chunk,next_offset,truncated=store.read(self.backend.principal,self.backend.workspace_id,stdout["id"],offset)
+                    except Exception as exc:
+                        raise DiffUnavailable("DIFF_ARTIFACT_READ_FAILED") from exc
+                    end=offset+len(chunk)
+                    if truncated or not chunk or end>size or next_offset!=(end if end<size else None):
+                        raise DiffUnavailable("DIFF_ARTIFACT_INCOMPLETE")
+                    chunks.append(chunk)
+                    offset=next_offset
+                raw=b"".join(chunks)
+            digest,sep,diff=raw.partition(b"\n")
+            if not sep or len(diff)>MAX_DIFF_BYTES or hashlib.sha256(diff).hexdigest().encode()!=digest:
+                raise DiffUnavailable("DIFF_HASH_OR_REDACTION_FAILED")
+            if b"\nGIT binary patch\n" in diff:
+                raise DiffUnavailable("DIFF_BINARY_UNSUPPORTED")
+            try:
+                return diff.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise DiffUnavailable("DIFF_ENCODING_UNSUPPORTED") from exc
+        finally:
+            self._discard_capture(result)
     def ancestor(self,base,head):
         try:
             self.command("merge-base","--is-ancestor",base,head)
