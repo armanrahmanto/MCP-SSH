@@ -4,7 +4,7 @@ import json
 import re
 from .revision import snapshot
 from .contracts import ContractError
-from .artifacts import redact
+from .artifacts import redact, ArtifactQuota
 from .git_adapter import GitAdapter, SyncRejected, DiffUnavailable, MAX_DIFF_BYTES
 
 class GitWorkflow:
@@ -102,6 +102,8 @@ class GitWorkflow:
                     artifact = store.save(principal, workspace, diff.encode())
                     if artifact["truncated"] or artifact["size_bytes"] != len(diff.encode()):
                         return response("failed","DIFF_ARTIFACT_INCOMPLETE")
+                except ArtifactQuota:
+                    return response("failed","DIFF_ARTIFACT_QUOTA")
                 except Exception:
                     return response("failed","DIFF_ARTIFACT_FAILED")
                 outcome = response("ok","ok",head=head,remote_head=remote,base_head=base,diff="",review_id=review)
