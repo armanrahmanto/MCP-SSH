@@ -42,3 +42,6 @@ Owner deployed reviewed release a71075735997b46c62d5b512074ddd7ef5d6d008 (PRs #4
 
 ## Workspace Git-status reporting repair — 2026-12-27 WIB
 Actual TradingSystem connector at HEAD 682b0c1 returned git/status dirty=false but workspace/inspect head=null, dirty=true at identical workspace revision. Root cause: unconditional conservative placeholders in ContextService. Candidate reuses the authorized sandbox Git adapter inside the existing workspace lock and snapshot check. Unavailable/unauthorized Git returns null head and dirty with an explicit diagnostic, while context reads remain available. Git mutation, sync and authorization rules are unchanged. Regression covers real temporary Git checkout, untracked changes, matching revision/HEAD/dirty from both services, read failure and policy denial. CI and owner-side production deployment/smoke are required; no VPS or TradingSystem changes performed.
+
+## Git review capacity candidate — 2026-12-27 WIB
+Raise bounded review to 256 KiB, retain full digest and revision validation, return large reviews via existing scoped artifact reader, and distinguish failure causes. Adapter regression covers size boundaries, Unicode and corruption. CI and real sandbox smoke pending; redaction false positives remain unresolved and production unchanged.
