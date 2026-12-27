@@ -45,3 +45,6 @@ Actual TradingSystem connector at HEAD 682b0c1 returned git/status dirty=false b
 
 ### 2026-12-27 — Default Python executable
 Owner updated all six production workspace executable lists and three provisioning scripts to allow `python` alongside `python3`. Service restarted successfully. TradingSystem live MCP execute returned exit 0 and Python 3.14.4 for both commands, with unchanged workspace revision. Repository defaults synchronized; sandbox and command groups unchanged. Production base release remains 00bfc41 plus owner-side configuration/script changes.
+
+## Git review capacity candidate — 2026-12-27 WIB
+Raise bounded review to 256 KiB, retain full digest and revision validation, return large reviews via existing scoped artifact reader, and distinguish failure causes. Adapter regression covers size boundaries, Unicode and corruption. CI and real sandbox smoke pending; redaction false positives remain unresolved and production unchanged.

@@ -21,11 +21,11 @@ class GitService:
 
     def run(self, principal, tool, req):
         validate_request("git", req)
-        def envelope(status, summary, revision=None, data=None):
+        def envelope(status, summary, revision=None, data=None, *, artifacts=None, truncated=False, next_action=None):
             result = dict(version="1.0", request_id=req["request_id"],
                           status=status, summary=summary, revision=revision,
-                          diagnostics=[], artifacts=[], truncated=False,
-                          next_action=None, data=data or {}, cursor=None)
+                          diagnostics=[], artifacts=artifacts or [], truncated=truncated,
+                          next_action=next_action, data=data or {}, cursor=None)
             validate_action_response("git", req["action"], result)
             return result
         try:
@@ -52,7 +52,8 @@ class GitService:
                     workflow = GitWorkflow(adapter, self.validated)
                     outcome = workflow.run(principal, req["workspace_id"], root, req)
                     result = envelope(outcome["status"], outcome["summary"],
-                                      snapshot(root), outcome["data"])
+                                      snapshot(root), outcome["data"], artifacts=outcome.get("artifacts"),
+                                      truncated=outcome.get("truncated",False), next_action=outcome.get("next_action"))
                     if mutation:
                         self.ledger.finish(principal, "git", req, result)
                     return result

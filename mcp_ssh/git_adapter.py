@@ -2,6 +2,11 @@
 import hashlib
 import re
 
+MAX_DIFF_BYTES = 256 * 1024
+
+class DiffUnavailable(RuntimeError):
+    pass
+
 class SyncRejected(RuntimeError):
     """Verified pre-worktree rejection from trusted sync."""
 
@@ -31,8 +36,8 @@ with tempfile.TemporaryDirectory(prefix="mcp-review-", dir="/tmp") as d:
     else:
         env = None
     diff = run("diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", base, "--", env=env)
-    if len(diff) > 12000:
-        raise ValueError("review size limit")
+    if len(diff) > int(sys.argv[3]):
+        raise ValueError("DIFF_TOO_LARGE")
     sys.stdout.buffer.write(hashlib.sha256(diff).hexdigest().encode() + b"\n" + diff)
 """
 
@@ -73,29 +78,29 @@ class GitAdapter:
     def switch(self,name):
         self.command("switch","--no-guess","--no-overwrite-ignore",name)
     def review_diff(self, base="HEAD", *, staged=False):
-        result=self.backend.run(("python3","-I","-c",_REVIEW,base,"staged" if staged else "worktree"),".",120)
+        result=self.backend.run(("python3","-I","-c",_REVIEW,base,"staged" if staged else "worktree",str(MAX_DIFF_BYTES)),".",120)
         if result.status!="ok" or result.exit_code!=0 or result.log_error:
-            raise RuntimeError("Git review unavailable")
+            raise DiffUnavailable("DIFF_TOO_LARGE" if "DIFF_TOO_LARGE" in result.stderr else "DIFF_LOG_FAILED" if result.log_error else "DIFF_EXEC_FAILED")
         raw=result.stdout.encode()
         if result.truncated:
             # Recover the bounded full stdout from the existing scoped artifact store.
             stdout=next((item for item in result.artifacts if item.get("kind")=="stdout"),None)
             store=getattr(self.backend,"artifact_store",None)
-            if not stdout or stdout.get("truncated") or not store or stdout["size_bytes"]>12065:
-                raise RuntimeError("Git review incomplete")
+            if not stdout or stdout.get("truncated") or not store or stdout["size_bytes"]>MAX_DIFF_BYTES+65:
+                raise DiffUnavailable("DIFF_ARTIFACT_INCOMPLETE")
             chunks=[]
             offset=0
             while offset is not None:
                 chunk,offset,truncated=store.read(self.backend.principal,self.backend.workspace_id,stdout["id"],offset)
                 if truncated:
-                    raise RuntimeError("Git review incomplete")
+                    raise DiffUnavailable("DIFF_ARTIFACT_INCOMPLETE")
                 chunks.append(chunk)
             raw=b"".join(chunks)
         digest,sep,diff=raw.partition(b"\n")
-        if not sep or len(diff)>12000 or hashlib.sha256(diff).hexdigest().encode()!=digest:
-            raise RuntimeError("Git review changed or redacted")
+        if not sep or len(diff)>MAX_DIFF_BYTES or hashlib.sha256(diff).hexdigest().encode()!=digest:
+            raise DiffUnavailable("DIFF_HASH_OR_REDACTION_FAILED")
         if b"\nGIT binary patch\n" in diff:
-            raise RuntimeError("Binary changes require separate review")
+            raise DiffUnavailable("DIFF_BINARY_UNSUPPORTED")
         return diff.decode("utf-8")
     def ancestor(self,base,head):
         try:

@@ -5,7 +5,7 @@ import re
 from .revision import snapshot
 from .contracts import ContractError
 from .artifacts import redact
-from .git_adapter import GitAdapter, SyncRejected
+from .git_adapter import GitAdapter, SyncRejected, DiffUnavailable, MAX_DIFF_BYTES
 
 class GitWorkflow:
     def __init__(self,adapter,validated):
@@ -77,16 +77,36 @@ class GitWorkflow:
             base=remote
         try:
             diff=git.review_diff(base)
+        except DiffUnavailable as exc:
+            return response("failed",str(exc))
         except RuntimeError:
             return response("failed","DIFF_UNAVAILABLE")
-        if not isinstance(diff,str) or len(diff.encode())>12000 or redact(diff)!=diff:
-            return response("failed","DIFF_UNAVAILABLE")
+        if not isinstance(diff,str):
+            return response("failed","DIFF_INVALID")
+        if len(diff.encode())>MAX_DIFF_BYTES:
+            return response("failed","DIFF_TOO_LARGE")
+        if redact(diff)!=diff:
+            return response("failed","DIFF_REDACTED")
         if snapshot(root)!=revision:
             return response("conflict","STALE_REVISION")
         review=self.review_id(principal,workspace,revision,head,base,diff)
         if action=="review":
             if payload.get("cursor"):
                 return response("failed","CURSOR_UNAVAILABLE")
+            if len(diff.encode()) > 12000:
+                backend = getattr(git, "backend", None)
+                store = getattr(backend, "artifact_store", None)
+                if store is None:
+                    return response("failed","DIFF_ARTIFACT_UNAVAILABLE")
+                try:
+                    artifact = store.save(principal, workspace, diff.encode())
+                    if artifact["truncated"] or artifact["size_bytes"] != len(diff.encode()):
+                        return response("failed","DIFF_ARTIFACT_INCOMPLETE")
+                except Exception:
+                    return response("failed","DIFF_ARTIFACT_FAILED")
+                outcome = response("ok","ok",head=head,remote_head=remote,base_head=base,diff="",review_id=review)
+                outcome.update(artifacts=[artifact], truncated=True, next_action="inspect/artifact")
+                return outcome
             return response("ok","ok",head=head,remote_head=remote,base_head=base,diff=diff,review_id=review)
         if payload["review_id"]!=review:
             return response("conflict","STALE_REVIEW")
