@@ -84,3 +84,14 @@ class LocalReviewTests(unittest.TestCase):
             self.assertEqual(call("commit", {"message":"large reviewed", "review_id":large["data"]["review_id"]})["status"], "ok")
             (root/"secret.txt").write_text("password=abc123\n")
             self.assertEqual(call("review",{})["summary"],"DIFF_HASH_OR_REDACTION_FAILED")
+            (root/"secret.txt").unlink()
+            (root/"oversize.txt").write_text("x"*300000+"\n")
+            before=snapshot(root)
+            self.assertEqual(call("review",{})["summary"],"DIFF_TOO_LARGE")
+            self.assertEqual(snapshot(root),before)
+            (root/"oversize.txt").unlink()
+            (root/"encoding.txt").write_bytes(b"invalid \xff\n")
+            self.assertEqual(call("review",{})["summary"],"DIFF_ENCODING_UNSUPPORTED")
+            # Only the exported large review remains; internal Git captures are freed.
+            with adapter.backend.artifact_store.connect() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM logs").fetchone()[0],1)
