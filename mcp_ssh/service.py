@@ -31,6 +31,8 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
         for path in (state, delegated):
             if path.is_relative_to(root) or root.is_relative_to(path):
                 raise ValueError("workspace overlaps service state")
+    from .cache import validate_caches
+    validate_caches(workspaces, (state, delegated))
     for name in ("locks", "ledger", "artifacts", "jobs"):
         path = state / name
         path.mkdir(mode=0o700, exist_ok=True)

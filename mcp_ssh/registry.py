@@ -8,6 +8,7 @@ class Workspace:
     root: Path
     principals: frozenset[str]
     policy: CommandPolicy
+    cache: Path | None = None
 
 class Registry:
     def __init__(self, workspaces):
@@ -16,7 +17,7 @@ class Registry:
             root = item.root.resolve(strict=True)
             if not root.is_dir() or root == Path("/") or any(root.is_relative_to(w.root) or w.root.is_relative_to(root) for w in self._entries.values()):
                 raise ValueError("invalid or overlapping workspace")
-            self._entries[key] = Workspace(root, frozenset(item.principals), item.policy)
+            self._entries[key] = Workspace(root, frozenset(item.principals), item.policy, item.cache)
 
     def authorize(self, principal, workspace):
         item = self._entries.get(workspace)

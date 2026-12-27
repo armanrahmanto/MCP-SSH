@@ -24,4 +24,4 @@ class BackendFactory:
         check_volume(root)
         return BubblewrapBackend(root,executable=self.executable,delegated_root=self.delegated_root,
                                  artifact_store=self.store,principal=principal,workspace_id=workspace_id,
-                                 lock_directory=self.lock_directory)
+                                 lock_directory=self.lock_directory, cache=workspace.cache)

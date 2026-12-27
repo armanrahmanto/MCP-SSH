@@ -33,7 +33,10 @@ def load_server(path, *, prepare_delegation=False):
         if path.resolve().is_relative_to(root):
             raise ValueError("host configuration overlaps workspace")
         policy = CommandPolicy(frozenset(item["groups"]), frozenset(item["executables"]))
-        workspaces[name] = Workspace(root, frozenset({principal}), policy)
+        cache = item.get("cache")
+        if cache is not None and info.st_uid != 0:
+            raise PermissionError("root-owned cache configuration required")
+        workspaces[name] = Workspace(root, frozenset({principal}), policy, Path(cache) if cache is not None else None)
     if not workspaces:
         raise ValueError("workspace required")
     profiles = config.get("profiles", {})

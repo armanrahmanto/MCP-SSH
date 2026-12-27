@@ -55,3 +55,6 @@ Following PR #59, exercise actual disposable Git review, paginated large diff, u
 
 ## WANUSADA command access — 2026-12-27
 Owner applied workspace-only static Rust grants after native approval was unavailable. Actual connector version probes 4/4 exit zero; offline cargo check failed on missing askama, not command authorization. See WORKSPACE_ADMIN.md for reusable owner procedure. PostgreSQL direct command support and dependency provisioning remain separate blockers. Documentation only; no backend change or deployment by agent.
+
+## Persistent cache candidate
+WANUSADA snapshot hardlink failure reported after offline Cargo build. Candidate separates administrator-provisioned cache from source using existing sandbox and disk guard; snapshot unchanged. See CACHE.md. CI and owner runtime migration/validation pending; no VPS changes.
