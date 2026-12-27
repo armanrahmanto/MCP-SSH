@@ -132,6 +132,7 @@ listen_addresses = ''
 port = $PORT
 unix_socket_directories = '$SOCK'
 unix_socket_permissions = 0777
+external_pid_file = '$SOCK/postmaster.pid'
 ssl = off
 max_connections = 6
 superuser_reserved_connections = 1
@@ -152,6 +153,7 @@ log_min_error_statement = panic
 EOF
 cat > "$PG_CFG/pg_hba.conf" <<EOF
 local postgres $PG_OS peer
+local template1 $PG_OS peer
 local wanu_dev wanu_app peer map=mcp_wanu
 local all all reject
 host all all all reject
@@ -163,6 +165,8 @@ cat > "$DROP/90-mcp-limits.conf" <<EOF
 RequiresMountsFor=$VOL
 After=systemd-tmpfiles-setup.service
 [Service]
+PIDFile=$SOCK/postmaster.pid
+TimeoutStartSec=60s
 MemoryMax=256M
 CPUQuota=25%
 TasksMax=32
@@ -170,6 +174,8 @@ EOF
 systemctl daemon-reload
 systemctl start "$PG_UNIT"
 systemctl is-active --quiet "$PG_UNIT"
+[[ $(systemctl show -p MainPID --value "$PG_UNIT") == "$(head -n 1 "$VOL/data/postmaster.pid")" ]] || fail "Systemd postmaster PID mismatch"
+[[ $(cat "$SOCK/postmaster.pid") == "$(head -n 1 "$VOL/data/postmaster.pid")" ]] || fail "External PID file mismatch"
 admin=(runuser -u "$PG_OS" -- /usr/lib/postgresql/18/bin/psql -X -w -v ON_ERROR_STOP=1 -h "$SOCK" -p "$PORT" -U "$PG_OS" -d postgres)
 "${admin[@]}" <<'SQL'
 CREATE ROLE wanu_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 4;

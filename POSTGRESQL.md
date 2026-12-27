@@ -115,3 +115,12 @@ blindly rerun. After success refresh the connector and run actual WANUSADA
 acceptance before claiming deployment success. A second opted-in workspace
 and real SQLx/Python/Node application tests remain separate acceptance gates.
 No existing database contents are copied. Production main is not restarted.
+
+### Dedicated account startup correction
+The PostgreSQL instance uses an explicit external PID file inside its private
+socket directory; the matching systemd instance drop-in sets PIDFile and a
+60-second startup timeout. The cluster owner alone has peer access to template1
+for Debian pg_ctlcluster's startup checks; the application still has access
+only to its own database. Do not change the main cluster or its PID file.
+On an already-running instance, external_pid_file changes require a dedicated
+cluster restart during an idle maintenance window; never restart main.
