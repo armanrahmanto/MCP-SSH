@@ -36,6 +36,7 @@ class JobService:
                 db.execute("""CREATE TABLE IF NOT EXISTS jobs (
                     id TEXT PRIMARY KEY, principal TEXT NOT NULL, workspace TEXT NOT NULL,
                     revision TEXT NOT NULL, state TEXT NOT NULL, result TEXT)""")
+                db.execute("CREATE TABLE IF NOT EXISTS job_contexts (id TEXT PRIMARY KEY, context TEXT NOT NULL)")
                 db.execute("UPDATE jobs SET state='interrupted' WHERE state IN ('queued','running')")
         except BaseException:
             self.owner.__exit__(None, None, None)
@@ -68,11 +69,28 @@ class JobService:
         with closing(self.ledger.connect()) as db, db:
             db.execute("UPDATE jobs SET state=?,result=? WHERE id=?", (state, body, job_id))
 
-    def _worker(self, principal, job_id, operation, child, event):
+    def _context(self, principal, alias, workspace):
+        approval = getattr(self.execution, "command_approval", None)
+        policy = approval.scope(principal, alias, workspace) if approval else None
+        return hashlib.sha256(canonical([workspace.context_identity(), policy]).encode()).hexdigest()
+
+    def _worker(self, principal, job_id, operation, child, event, expected_context):
         token = CANCEL_EVENT.set(event)
         try:
             if event.is_set():
                 self._persist(job_id, "cancelled")
+                return
+            try:
+                workspace = self.registry.authorize(principal, child["workspace_id"])
+                compatible = self._context(principal, child["workspace_id"], workspace) == expected_context
+            except PermissionError:
+                compatible = False
+            if not compatible:
+                result = dict(version="1.0", request_id=child["request_id"], status="conflict",
+                              summary="CONTEXT_CHANGED", revision=child["expected_revision"],
+                              diagnostics=[], artifacts=[], truncated=False, next_action=None, data={}, cursor=None)
+                validate_action_response(operation, "run", result)
+                self._persist(job_id, "failed", result)
                 return
             self._persist(job_id, "running")
             result = (self.execution.execute(principal, child) if operation == "execute"
@@ -105,6 +123,7 @@ class JobService:
         if rev != req["expected_revision"]:
             return reply("conflict", "STALE_REVISION", rev=rev)
         job_id = uuid4().hex
+        context = self._context(principal, req["workspace_id"], workspace)
         with closing(self.ledger.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] >= MAX_JOBS:
@@ -113,11 +132,12 @@ class JobService:
                 return reply("failed", "BUSY")
             db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,NULL)",
                        (job_id, principal, req["workspace_id"], rev, "queued"))
+            db.execute("INSERT INTO job_contexts VALUES (?,?)", (job_id, context))
         operation = req["payload"]["operation"]
         child = dict(version="1.0", workspace_id=req["workspace_id"], request_id="job." + job_id,
                      action="run", expected_revision=rev, payload=dict(req["payload"]["payload"], mode="sync"))
         event = Event()
-        thread = Thread(target=self._worker, args=(principal, job_id, operation, child, event), daemon=True)
+        thread = Thread(target=self._worker, args=(principal, job_id, operation, child, event, context), daemon=True)
         accepted = reply("accepted", "QUEUED", dict(job_id=job_id, state="queued"), rev)
         # Persist the receipt before execution; a restart never repeats a queued job.
         try:

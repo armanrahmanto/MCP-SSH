@@ -10,6 +10,7 @@ from .delegation import prepare_service_cgroup
 from .disk_guard import check_volume
 from .registry import Workspace
 from .postgres import PostgresAccess
+from .environment import EnvironmentProfile
 from .service import create_server
 from .trusted_remote import RemoteTarget
 
@@ -57,8 +58,13 @@ def load_server(path, *, prepare_delegation=False):
             if info.st_uid != 0:
                 raise PermissionError("root-owned PostgreSQL configuration required")
             postgres = PostgresAccess.from_config(name, postgres)
+        environment = None
+        if "environment" in item:
+            if info.st_uid != 0 or cache is None:
+                raise PermissionError("root-owned environment and private cache required")
+            environment = EnvironmentProfile.from_config(item["environment"])
         workspaces[name] = Workspace(root, frozenset({principal}), policy,
-                                     Path(cache) if cache is not None else None, postgres)
+                                     Path(cache) if cache is not None else None, postgres, environment)
     if not workspaces:
         raise ValueError("workspace required")
     profiles = config.get("profiles", {})

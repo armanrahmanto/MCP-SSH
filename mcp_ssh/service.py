@@ -33,13 +33,18 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
                 raise ValueError("workspace overlaps service state")
     from .cache import validate_caches
     validate_caches(workspaces, (state, delegated))
+    for workspace in workspaces.values():
+        if workspace.environment is not None:
+            workspace.environment.validate(workspace.cache)
     for name in ("locks", "ledger", "artifacts", "jobs"):
         path = state / name
         path.mkdir(mode=0o700, exist_ok=True)
         if path.is_symlink() or not path.is_dir() or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
             raise PermissionError("private state subdirectory required")
     locks = state / "locks"
-    ledger = ReplayLedger(state / "ledger")
+    ledger = ReplayLedger(state / "ledger", validation_contexts={
+        name: workspace.context_identity() for name, workspace in workspaces.items()
+        if workspace.environment is not None})
     backend = BackendFactory(artifact_directory=state / "artifacts",
                              lock_directory=locks, delegated_root=delegated)
     if remote_targets is not None:

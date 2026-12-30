@@ -163,6 +163,19 @@ class JobsTests(unittest.TestCase):
             payload["cursor"] = result["cursor"]
         self.assertEqual("".join(chunks), body)
 
+    def test_context_change_rejected_before_execution(self):
+        from unittest.mock import patch
+        req = self.req("start", {"operation": "execute", "payload": {"steps": [{"argv": ["ls"]}]}}, "context")
+        with patch.object(self.jobs, "_context", side_effect=["old-context", "new-context"]):
+            accepted = self.jobs.run("p", "job", req)
+            self.assertEqual(accepted["status"], "accepted")
+            job_id = accepted["data"]["job_id"]
+            result = self.wait_result({"job_id": job_id})
+        self.assertEqual(result["data"]["result"]["summary"], "CONTEXT_CHANGED")
+        self.assertEqual(self.calls, [])
+        with closing(self.ledger.connect()) as db:
+            self.assertEqual(db.execute("SELECT context FROM job_contexts WHERE id=?", (job_id,)).fetchone()[0], "old-context")
+
     def test_real_process_group_cancel(self):
         # Exercise capture/kill only; no claim that the provisioned sandbox was tested.
         backend = BubblewrapBackend(self.work, executable="/bin/true")

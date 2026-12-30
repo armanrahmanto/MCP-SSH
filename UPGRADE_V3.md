@@ -1,6 +1,6 @@
 # MCP-SSH v3 upgrade proposal — global allowlist, optional workspace context
 
-Status: U1 implementation candidate in draft PR; U2–U5 remain design-only, 2026-12-30 WIB. No live host configuration, workspace, service or database changes. Owner direction: reduce terminal intervention; maintain project separation with independent environments; command allowlist global. This proposal explicitly revises the direction of the v2 architecture only after review. Existing deployment and security rules remain in effect until a reviewed release is activated.
+Status: U1 merged; U2 Python environment/context implementation candidate; U2-G and U3–U5 remain planned, 2026-12-30 WIB. No live host configuration, workspace, service or database changes. Owner direction: reduce terminal intervention; maintain project separation with independent environments; command allowlist global. This proposal explicitly revises the direction of the v2 architecture only after review. Existing deployment and security rules remain in effect until a reviewed release is activated.
 
 ## U0: verified compatibility baseline
 
@@ -43,6 +43,8 @@ Preserve the eight public v1.0 tool names, action schemas, response envelopes, r
 Resolve workspace context per request and persist a minimal immutable job context identity plus policy/environment version at submission; recheck authorization before start, fail clearly on revoked access or changed runtime policy. Reject mismatched context on status/result/cancel; do not expose other projects' logs. Keep existing cwd/path validation and project lock/revision semantics. A job never changes another job's environment variables or process cwd.
 
 Environment selection is opt-in, allowlisted metadata (no evaluation of arbitrary activation scripts): Python interpreter/venv, Rust toolchain and Cargo cache, Node runtime and package cache as needed. Use explicit executable resolution and per-child environment. No auto-creation of venv for all projects; reuse a compatible existing environment when explicitly configured. New environment data belongs in a bounded private runtime/cache area, separate from tracked source; avoid host-only absolute paths, symlink/hardlink escapes, stale environment relocation, and secret propagation. Existing cache paths /cache and /vendor and formal clean-validation behavior remain. Environment metadata/identity is separately recorded; source snapshot algorithm and existing revisions do not change. A dependency/runtime change may require revalidation even when source revision is unchanged. Avoid duplicate large dependencies; share immutable approved vendor/runtime components only when safe, keep writable cache/env private.
+
+U2 candidate implements opt-in Python profile using fixed, immutable owner-provisioned private venv, per-child command mapping, context-keyed validation evidence and durable job-context preflight. Existing Rust/Node cache isolation is preserved; alternate Rust/Node toolchain selection is deferred. See WORKSPACE_ADMIN.md and PROJECT_STATE.md for limitations and staging gates.
 
 ## U3: optional host context, not a fake workspace
 
