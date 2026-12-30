@@ -11,6 +11,7 @@ from .disk_guard import check_volume
 from .registry import Workspace
 from .postgres import PostgresAccess
 from .environment import EnvironmentProfile
+from .runtime_network import RuntimeNetwork
 from .service import create_server
 from .trusted_remote import RemoteTarget
 
@@ -72,8 +73,13 @@ def load_server(path, *, prepare_delegation=False):
             if info.st_uid != 0 or cache is None:
                 raise PermissionError("root-owned environment and private cache required")
             environment = EnvironmentProfile.from_config(item["environment"])
+        runtime_network = None
+        if "runtime_network" in item:
+            if info.st_uid != 0:
+                raise PermissionError("root-owned runtime network policy required")
+            runtime_network = RuntimeNetwork.from_config(item["runtime_network"])
         workspaces[name] = Workspace(root, frozenset({principal}), policy,
-                                     Path(cache) if cache is not None else None, postgres, environment)
+                                     Path(cache) if cache is not None else None, postgres, environment, runtime_network)
     if not workspaces:
         raise ValueError("workspace required")
     profiles = config.get("profiles", {})
