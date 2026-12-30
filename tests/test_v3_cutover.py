@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from contextlib import closing
-from scripts.v3_cutover import ledger,source_files
+from scripts.v3_cutover import (ledger,source_files,copy_runtime,verify_runtime,
+                                swap_runtime,restore_runtime)
 
 
 class CutoverTests(unittest.TestCase):
@@ -37,3 +38,48 @@ class CutoverTests(unittest.TestCase):
             (root/"link").symlink_to(root/"module.py")
             with self.assertRaises(ValueError):
                 source_files(root)
+
+    def test_runtime_copy_swap_and_restore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            old,new,live,stage,backup=(root/name for name in ("old","new","live","stage","backup"))
+            for path in (old,new):
+                (path/"mcp_ssh").mkdir(parents=True)
+                (path/"schemas").mkdir()
+                (path/"mcp_ssh"/"module.py").write_text(path.name)
+                for filename in ("protocol.json","response-data.json"):
+                    (path/"schemas"/filename).write_text(path.name)
+            for path in (live,stage,backup):
+                path.mkdir()
+            copy_runtime(old,live)
+            copy_runtime(new,stage)
+            copy_runtime(live,backup,prefix="previous-")
+            for name in ("mcp_ssh","schemas"):
+                self.assertEqual(source_files(backup/("previous-"+name)),source_files(old/name))
+            moved=[]
+            swap_runtime(live,stage,moved)
+            verify_runtime(live,new)
+            with self.assertRaises(RuntimeError):
+                verify_runtime(live,old)
+            restore_runtime(live,stage,moved)
+            verify_runtime(live,old)
+
+            # Failure after moving the old schema but before installing the new one.
+            stage2=root/"stage2"
+            stage2.mkdir()
+            copy_runtime(new,stage2)
+            import shutil
+            shutil.rmtree(stage2/"schemas")
+            moved=[]
+            with self.assertRaises(FileNotFoundError):
+                swap_runtime(live,stage2,moved)
+            self.assertEqual(moved,["mcp_ssh","schemas"])
+            restore_runtime(live,stage2,moved)
+            verify_runtime(live,old)
+
+            # The original bug must fail before stopping the service.
+            (new/"schemas"/"protocol.json").unlink()
+            bad=root/"bad-stage"
+            bad.mkdir()
+            with self.assertRaises(RuntimeError):
+                copy_runtime(new,bad)
