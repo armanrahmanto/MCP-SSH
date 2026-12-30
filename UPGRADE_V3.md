@@ -1,6 +1,6 @@
 # MCP-SSH v3 upgrade proposal — global allowlist, optional workspace context
 
-Status: design only, 2026-12-30 WIB. No backend, host configuration, workspace, service or database changes. Owner direction: reduce terminal intervention; maintain project separation with independent environments; command allowlist global. This proposal explicitly revises the direction of the v2 architecture only after review. Existing deployment and security rules remain in effect until a reviewed release is activated.
+Status: U1 implementation candidate in draft PR; U2–U5 remain design-only, 2026-12-30 WIB. No live host configuration, workspace, service or database changes. Owner direction: reduce terminal intervention; maintain project separation with independent environments; command allowlist global. This proposal explicitly revises the direction of the v2 architecture only after review. Existing deployment and security rules remain in effect until a reviewed release is activated.
 
 ## U0: verified compatibility baseline
 
@@ -60,7 +60,7 @@ Host jobs reuse persistent job infrastructure with separate context ownership an
 - U4 staging and activation: capture actual runtime, available disk/RAM, registered workspaces and idle jobs; back up config/release and durable state consistently, test migration on a copy, run existing full compatibility/regression suite once per coherent batch and focused tests. Side-by-side test before owner cutover using same tunnel configuration and credentials unchanged; retain legacy service fallback. Run actual connector inspect on all registered projects, representative harmless version/read checks, old job/artifact/checkpoint access where valid, approved global command across two workspace contexts, host diagnostic without workspace and environment separation. Compare manual interventions/tool calls/elapsed time and resources on a representative task; no efficiency claim before measured evidence. No automatic destructive cleanup, production trading changes or PostgreSQL reprovisioning.
 - Acceptance: all legacy clients operate unchanged; new global approval usable across authorized workspaces; no cross-project environment/data exposure; no loss of jobs/checkpoints/artifacts; existing WANUSADA cache and development PostgreSQL still work; rollback tested; owner terminal intervention limited to initial activation, explicit sensitive actions or emergency recovery. Keep prior release and backup until actual acceptance.
 
-Next action: source audit of configuration loader, allowlist/ledger, router, runner and broker; freeze new schema and build U1 as a coherent functional PR. Do not implement U2/U3 or change live configuration until U1 legacy tests pass. This document is a proposal; no tests of v3 functionality have been run.
+U1 implementation candidate: see WORKSPACE_ADMIN.md and PROJECT_STATE.md for configuration, local compatibility tests, and remaining gates. Retain per-workspace Git authorization (global allowlist excludes git until U2-G); global static policy is used for execute and formal validation, while interactive approval is execute-only. Do not change live configuration until reviewed rollout.
 
 ## U5: External Agent Collaboration (owner direction, 2026-12-30 WIB)
 

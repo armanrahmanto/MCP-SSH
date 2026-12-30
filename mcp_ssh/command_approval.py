@@ -11,14 +11,20 @@ from .response_data import validate_action_response
 
 
 class Approval(BaseModel):
-    allow: bool = Field(description="Allow these commands permanently for this workspace only")
+    allow: bool = Field(description="Allow these commands in the scope described above")
 
 
 class CommandApproval:
-    def __init__(self, registry, ledger, epoch=None):
+    def __init__(self, registry, ledger, epoch=None, global_policy=None):
         self.registry, self.ledger, self.epoch = registry, ledger, epoch
+        self.global_policy = global_policy
 
     def scope(self, principal, alias, workspace):
+        # New scope namespace never imports old workspace-bound grants.
+        if self.global_policy is not None:
+            policy = self.global_policy.policy
+            return hashlib.sha256(canonical(["global-v1", self.epoch, principal,
+                self.global_policy.revision, sorted(policy.groups), sorted(policy.executables)]).encode()).hexdigest()
         # Changes in owner policy or epoch invalidate prior grants.
         return hashlib.sha256(canonical([self.epoch, principal, alias, str(workspace.root),
             sorted(workspace.policy.groups), sorted(workspace.policy.executables)]).encode()).hexdigest()
@@ -52,8 +58,10 @@ class CommandApproval:
                         elicitation=types.ElicitationCapability(form=types.FormElicitationCapability()))):
                     return result
                 answer = await ctx.elicit(
-                    message=f"Allow {', '.join(missing)} for future execute calls in workspace {alias}? "
-                            "These commands may read or modify files in this isolated workspace. "
+                    message=f"Allow {', '.join(missing)} for future execute calls " +
+                            ("in all authorized isolated workspaces (server-global)? " if self.global_policy is not None
+                             else f"in workspace {alias}? ") +
+                            "These commands may read or modify files within the authorized isolated workspace. "
                             "The permission persists until the owner changes the approval epoch. "
                             "No host access, Git publication, or network permission is granted.",
                     schema=Approval)
