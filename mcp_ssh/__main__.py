@@ -40,6 +40,12 @@ def load_server(path, *, prepare_delegation=False):
     principal = config["principal"]
     if not isinstance(principal, str) or not principal:
         raise ValueError("principal required")
+    host = None
+    if "host_diagnostics" in config:
+        if info.st_uid != 0:
+            raise PermissionError("root-owned host diagnostics policy required")
+        from .host import HostDiagnostics
+        host = HostDiagnostics(principal, config["host_diagnostics"])
     workspaces = {}
     for name, item in config["workspaces"].items():
         root = Path(item["root"]).resolve(strict=True)
@@ -77,7 +83,7 @@ def load_server(path, *, prepare_delegation=False):
             check_volume(workspace.root)
         delegated = prepare_service_cgroup(delegated)
     return create_server(principal, workspaces, profiles, config["state_directory"],
-                         delegated, remote_targets=targets or None, command_approval_epoch=epoch, global_command_policy=global_policy)
+                         delegated, remote_targets=targets or None, command_approval_epoch=epoch, global_command_policy=global_policy, host=host)
 
 
 def main():

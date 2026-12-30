@@ -58,6 +58,8 @@ Start with general non-root host diagnostics (status, disk, memory, processes, p
 
 Host jobs reuse persistent job infrastructure with separate context ownership and artifact authorization, not a synthetic registered workspace or a global project switch. Keep ordinary workspace work operational while unrelated host diagnostics run; serialize service/config changes and sensitive package operations. Do not install a second AI or extra platform.
 
+U3-A candidate adds a separate optional read-only host tool: owner-approved operation/unit catalog, batched resource diagnostics and exact named service properties. See HOST_DIAGNOSTICS.md. Existing eight contracts unchanged by default; restart, package provisioning, raw logs and host mutations remain U3-B, not implemented or activated.
+
 ## U4: migration and acceptance
 
 - U1 implement global policy resolver and dry-run importer; fixture with mixed legacy allowlists, grants/revocations and explicit denials. Test legacy compatibility, approved global reuse in two workspaces, unapproved/invalid command denial, principal restrictions and batch preflight. Verify no new permission before review; rollback to previous policy and server release.
