@@ -12,10 +12,11 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False)
 
 class ReplayLedger:
-    def __init__(self, directory, *, max_requests=4096):
+    def __init__(self, directory, *, max_requests=4096, validation_contexts=None):
         if type(max_requests) is not int or not 1 <= max_requests <= 4096:
             raise ValueError("invalid ledger capacity")
         self.max_requests = max_requests
+        self.validation_contexts = dict(validation_contexts or {})
         root = Path(directory).resolve(strict=True)
         if not root.is_dir() or root.stat().st_mode & 0o077:
             raise PermissionError("private ledger directory required")
@@ -24,6 +25,7 @@ class ReplayLedger:
             db.execute("CREATE TABLE IF NOT EXISTS requests (principal TEXT, workspace TEXT, id TEXT, digest TEXT NOT NULL, response TEXT, PRIMARY KEY(principal,workspace,id))")
             db.execute("CREATE TABLE IF NOT EXISTS command_approvals (scope TEXT, command TEXT, PRIMARY KEY(scope,command))")
             db.execute("CREATE TABLE IF NOT EXISTS validation_evidence (principal TEXT, workspace TEXT, revision TEXT, PRIMARY KEY(principal,workspace,revision))")
+            db.execute("CREATE TABLE IF NOT EXISTS validation_context_evidence (principal TEXT, workspace TEXT, revision TEXT, context TEXT, PRIMARY KEY(principal,workspace,revision,context))")
     def connect(self):
         return sqlite3.connect(self.path, timeout=5)
     def reserve(self, principal, tool, request):
@@ -58,13 +60,21 @@ class ReplayLedger:
             if (tool == "validate" or validated_patch) and response.get("status") == "ok" and response.get("revision"):
                 from .response_data import validate_action_response
                 validate_action_response(tool, request["action"], response)
-                db.execute("INSERT OR IGNORE INTO validation_evidence VALUES (?,?,?)",
-                           (principal, request["workspace_id"], response["revision"]))
+                context = self.validation_contexts.get(request["workspace_id"])
+                key = (principal, request["workspace_id"], response["revision"])
+                if context is None:
+                    db.execute("INSERT OR IGNORE INTO validation_evidence VALUES (?,?,?)", key)
+                else:
+                    db.execute("INSERT OR IGNORE INTO validation_context_evidence VALUES (?,?,?,?)", (*key, context))
 
     def validated(self, principal, workspace, revision):
         if not revision:
             return False
         with closing(self.connect()) as db:
+            context = self.validation_contexts.get(workspace)
+            if context is not None:
+                return db.execute("SELECT 1 FROM validation_context_evidence WHERE principal=? AND workspace=? AND revision=? AND context=?",
+                                  (principal, workspace, revision, context)).fetchone() is not None
             return db.execute(
                 "SELECT 1 FROM validation_evidence WHERE principal=? AND workspace=? AND revision=?",
                 (principal, workspace, revision)).fetchone() is not None
