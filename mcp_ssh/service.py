@@ -18,10 +18,14 @@ from .jobs import JobService
 from .checkpoints import CheckpointService
 
 
-def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None, command_approval_epoch=None, global_command_policy=None, host=None):
+def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None, command_approval_epoch=None, global_command_policy=None, host=None, network_policy=None):
     if os.getuid() == 0:
         raise PermissionError("non-root service required")
     registry = Registry(workspaces)
+    network = None
+    if network_policy is not None:
+        from .network import NetworkAccess
+        network = NetworkAccess(registry, workspaces, network_policy)
     state = Path(state_directory).resolve(strict=True)
     delegated = Path(delegated_root).resolve(strict=True)
     if not state.is_dir() or state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
@@ -62,15 +66,15 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
     jobs = JobService(registry, ledger, locks, state / "jobs", execution, changes)
     checkpoints = CheckpointService(registry, ledger, locks, memory_targets)
     return Router(ContextService(registry, locks, git_adapter_factory), execution, changes, git=git, jobs=jobs, checkpoints=checkpoints,
-                  artifact_store=backend.store, registry=registry, workspace_admin=WorkspaceAdmin(), command_approval=approval, host=host)
+                  artifact_store=backend.store, registry=registry, workspace_admin=WorkspaceAdmin(), command_approval=approval, host=host, network=network)
 
 
-def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None, command_approval_epoch=None, global_command_policy=None, host=None):
+def create_server(principal, workspaces, profiles, state_directory, delegated_root, *, git_adapter_factory=None, validated=None, remote_targets=None, memory_targets=None, command_approval_epoch=None, global_command_policy=None, host=None, network_policy=None):
     """Principal and workspace configuration must come from trusted host."""
     if not principal:
         raise ValueError("authenticated principal required")
     return build_mcp(compose(workspaces, profiles, state_directory, delegated_root,
                              git_adapter_factory=git_adapter_factory, validated=validated,
                              remote_targets=remote_targets, memory_targets=memory_targets, command_approval_epoch=command_approval_epoch,
-                             global_command_policy=global_command_policy, host=host), principal)
+                             global_command_policy=global_command_policy, host=host, network_policy=network_policy), principal)
 
