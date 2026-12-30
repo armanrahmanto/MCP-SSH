@@ -2,12 +2,23 @@
 # Owner-run, temporary v3 opt-in and compatibility gate. Never use live state.
 set -euo pipefail
 umask 022
-[[ $EUID -eq 0 && $# -eq 3 ]] || { echo "Usage: $0 reviewed-release service-user python" >&2; exit 2; }
+[[ $EUID -eq 0 && ( $# -eq 3 || $# -eq 4 ) ]] || { echo "Usage: $0 reviewed-release service-user python [reviewed-v2-release]" >&2; exit 2; }
 repo=$(realpath -e -- "$1")
 uid=$(id -u "$2")
 gid=$(id -g "$2")
 python=$3
 [[ $uid != 0 && "$python" = /* && -x "$python" && -f "$repo/scripts/v3_stage_gate.py" ]]
+rollback=()
+if [[ $# -eq 4 ]]; then
+    previous=$(realpath -e -- "$4")
+    [[ "$previous" != "$repo" && -f "$previous/mcp_ssh/__main__.py" ]]
+    # Both releases must be owner-provided, not project-writable code.
+    for source in "$repo" "$previous"; do
+        [[ "$(stat -c %u "$source")" = 0 ]]
+        [[ -z "$(find "$source/mcp_ssh" \( ! -uid 0 -o -perm /022 -o -type l \) -print -quit)" ]]
+    done
+    rollback=("$previous")
+fi
 base=$(mktemp -d /run/mcp-ssh-v3-gate-XXXXXX)
 unit=$(basename "$base")
 names=(one two state cache-one cache-two)
@@ -61,4 +72,4 @@ systemd-run --unit="$unit" --wait --pipe --collect --uid="$uid" --gid="$gid" \
     --property=DelegateSubgroup=tunnel --property=NoNewPrivileges=yes \
     --property=ProtectSystem=full \
     --property=UMask=0077 --property=RuntimeMaxSec=180 \
-    "$python" -B -m scripts.v3_stage_gate "$base"
+    "$python" -B -m scripts.v3_stage_gate "$base" "${rollback[@]}"
