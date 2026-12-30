@@ -125,7 +125,9 @@ def build_mcp(router,principal):
             'Explicit host context, no workspace. request={version:"1.0",target:"host",request_id,action,payload}. '
             'catalog {}; diagnose {operations:[memory,disk,uptime,vmstat,processes,sockets,interfaces]}; '
             'service_status {service:"approved.service"}. Only owner-enabled operations and exact units. '
-            'Processes: top 25 RSS, no argv/names; sockets: aggregate only. No shell or logs. ' +
+            'Processes: top 25 RSS, no argv/names; sockets: aggregate only. No shell or raw logs. ' +
+            ('package_status/package_plan {packages:[...]}; simulation only. ' if router.host.packages else '') +
+            ('journal_summary {service}; bounded warning metadata only. ' if router.host.journals else '') +
             ('service_restart {service}; restart_status {operation_id} (original restart request_id). Approved non-production only.'
              if router.host.restart_enabled else 'Read-only; restart disabled.')))(host)
     return server

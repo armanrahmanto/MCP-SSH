@@ -62,6 +62,8 @@ U3-A candidate adds a separate optional read-only host tool: owner-approved oper
 
 U3-B1 candidate adds optional controlled development service restart with durable request-ID receipts and owner-approved exact targets. See HOST_DIAGNOSTICS.md. Live/tunnel restart, dependency provisioning and raw journal/file access remain separately gated; no deployment.
 
+U3-B2 candidate adds owner-scoped non-root package status, APT dry-run plans and journal warning metadata. No package install or raw journal access, no new broker privileges. See HOST_DIAGNOSTICS.md; successful actual stage probes and owner-approved installation/rollback remain separate gates. U5 can use existing Git connector without live package installation.
+
 ## U4: migration and acceptance
 
 - U1 implement global policy resolver and dry-run importer; fixture with mixed legacy allowlists, grants/revocations and explicit denials. Test legacy compatibility, approved global reuse in two workspaces, unapproved/invalid command denial, principal restrictions and batch preflight. Verify no new permission before review; rollback to previous policy and server release.
