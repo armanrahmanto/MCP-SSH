@@ -1,0 +1,44 @@
+# U4 — staged migration, no automatic cutover
+
+Status: v3 candidate backend is implemented through U3-B2. The live connector on 2026-12-30 still exposes the historical eight tools and old Git actions; no release ID is established by discovery alone. Actual catalog + workspace inspect succeeded for TradingSystem, Forex-EA-Lab, MCP Memory Server, MCP Backtest Server and WANUSADA. MCP Memory Server and WANUSADA reported dirty; preserve all local source and branch state. Catalog is not the full registry. U5 (Gemini/Google Drive collaboration) is deferred by the owner; no rclone, provider integration or new external services are needed.
+
+## 1. Owner read-only inventory (while current connector is active)
+
+From a separate reviewed exact-commit checkout, use system Python 3 (standard library only):
+
+```sh
+python3 scripts/v3_preflight.py /opt/mcp-ssh-v2-stage/mcp-tunnel.json
+```
+
+The config path is historical; use the actual active config if different, verify from owner-side deployment details without sharing credentials. The script requires a trusted root-owned config, defaults to the existing mcpdev identity (override --service-user only if the verified daemon uses another account), reports all registered workspace volume/capacity flags, cache/PG/environment presence, state capacity, job state counts, pending replay count and approval record count, and never prints absolute source paths, credentials, config content, request IDs or job results. The SQLite query uses read-only mode in one transaction; it does not instantiate the server or migrate schemas. SQLite may use normal read-only WAL shared-memory coordination. This is a point-in-time snapshot, not proof of quiescence. Shell exit 2 means owner review needed; no activation. A private state file, absent or unknown schema, unresolved jobs/pending operations, insufficient capacity, unmounted volume or path conflict must be reconciled before cutover. No automatic delete, retry, repair or ledger reset.
+
+Optional candidate comparison:
+
+```sh
+python3 scripts/v3_preflight.py /path/to/current.json --candidate /path/to/proposed.json
+```
+
+This verifies structural preservation only: all existing top-level values and per-workspace values, registry identities, cache, PG, remote targets, validation profiles and approval epoch remain exactly equal; additive global policy/host diagnostics and new per-workspace environment sections are permitted, not authorized or semantically validated by this comparison. A changed or removed existing field requires separate review. The first phase should use the unchanged legacy config; enable v3 opt-ins later. Review the existing `python -m mcp_ssh CONFIG --preview-global-policy` separately, including each added command/context and old grant state; do not automatically apply its proposal. No broad global grants for host operations.
+
+Owner must also verify actual current runtime SHA, service identity, service activation/drop-ins, independent rollback access (not MCP tunnel), system resource availability and idle workload. Report only sanitized facts, not raw service config or secrets. This preliminary inventory can be run without stopping the current tunnel.
+
+## 2. Isolated stage — mandatory prior to existing connector cutover
+
+- Use reviewed exact source/locked dependencies and non-root service identity. Stage code/release and state on separate paths; never point a parallel candidate process at live state, workspaces, cache, PostgreSQL socket or the same delegation subtree. JobService owns a persistent lock and migrates schema on startup.
+- Use the existing isolated disposable fixtures or freshly owner-provisioned test volumes, separate state, separate delegated service/cgroup and STDIO; do not start a second connector with the same tunnel identity. Preserve existing workspace volumes; no reclone, hard reset or cleanup. Do not copy personal data or secrets into test fixtures.
+- Run full Contracts and real delegated sandbox/timeout/cancellation gates, then legacy eight-tool discovery, old-format requests, Git review/commit evidence, persistent job/checkpoint/artifact read and restart on staged state. Exercise copied synthetic v2 ledger with prior completed request IDs; verify existing replay and interrupted-operation fence after candidate opens it, and old reader compatibility before considering rollback.
+- On the stage only, enable reviewed global policy and host diagnostics. Verify authorized commands in two permitted test workspaces, denied unknown commands, exact same source revisions, private venvs and cross-project isolation. Use existing PostgreSQL fixture with no real resident or trading data, test old PG/cache mappings without reprovisioning. Test host resource status, package plan and warnings; opt-in restart broker only with an audited disposable non-root service and actual peer/namespace/disconnect/recovery gates. No live/tunnel restart or system-wide package installs. Skips and mocked tests are not acceptance.
+- Benchmark the same representative coding task, record elapsed time, logical calls, payload size, resource evidence and interventions. Keep stage resource bounded; do not run heavy compilations or backtests concurrently on the small VPS.
+
+## 3. Owner-reviewed maintenance window — only after stage gates
+
+- Confirm exact reviewed release and actual old release; verify independent access and tested rollback. Stop new jobs/requests and allow active work to finish. Re-run preflight just before maintenance, reconcile unresolved operations, check no surviving step cgroups and verify any root brokers idle. Do not kill a build or trading process. Do not take a live-file copy of SQLite while writes may be occurring.
+- After service is stopped by owner, preserve consistent private state, config, entrypoint/unit/launcher and release backup, including SQLite sidecars if present and artifact/checkpoint storage. Keep originals and mounts. Backup must be outside workspace and protected; check free space, verify restore on separate test state. Never expose credentials in an MCP response or repository. Use the existing deployment procedure for verified actual paths; do not assume the historical config or launcher remain current.
+- Switch only reviewed backend release, initially unchanged config (eight-tool compatibility); one owner-managed restart and connector refresh. Do not recreate workspaces, postgres, cache, tunnel credentials, registry, grants or ledger. Run read-only connector discovery/inspect for every actual registered workspace; compare revision/HEAD and dirty state against maintenance baseline, including noncataloged entries. Verify pre-existing job/artifact/checkpoint lookups where valid. No mutations until legacy checks pass.
+- Then, after reviewing the actual global-policy matrix, activate opt-ins in a separate reviewed step with config backup and refresh if needed. Verify approved command reuse across two contexts, existing WANUSADA dev PostgreSQL/cache, host diagnostics and Git additions. Service restart broker deployment is optional and separate. The production connector remains legacy-compatible; do not promise actual elapsed/CPU savings without measurements.
+
+## 4. Rollback
+
+If startup/connector or any acceptance gate fails, keep endpoint offline for new mutations, use independent owner access, restore previous reviewed release/config/entrypoint and verify exact previous service behavior. Do not restore stale database or overwrite workspace files. If candidate has opened state, old-reader compatibility must have been verified at stage. If a candidate has accepted work or state is uncertain, reconcile all operations before rollback; do not blindly restore an earlier state snapshot (would discard results and could replay a mutation). A protected consistent backup is for verified recovery, not normal rewind. Confirm legacy discovery and all workspace access again. Keep rollback release/backup until owner accepts U4.
+
+U4 acceptance is not claimed until actual owner-side stage and connector cutover evidence exist. Host mutation, full package provisioning and MCP self-restart remain separate gates. U5 deferred.
