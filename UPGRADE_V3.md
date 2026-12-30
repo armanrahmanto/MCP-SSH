@@ -66,6 +66,8 @@ U3-B2 candidate adds owner-scoped non-root package status, APT dry-run plans and
 
 ## U4: migration and acceptance
 
+U4-A preparation: owner-side read-only inventory, strict additive candidate compatibility check and staged migration/rollback procedure in V3_MIGRATION.md. Actual staging and cutover still pending.
+
 - U1 implement global policy resolver and dry-run importer; fixture with mixed legacy allowlists, grants/revocations and explicit denials. Test legacy compatibility, approved global reuse in two workspaces, unapproved/invalid command denial, principal restrictions and batch preflight. Verify no new permission before review; rollback to previous policy and server release.
 - U2 implement environment resolver, then test simultaneous Python environments with conflicting package versions, unchanged v1.0 requests and source revisions, scoped cache/artifacts/checkpoints and independent cancellation. Verify WANUSADA existing Rust/cache/PG mapping and negative cross-workspace DB check without rebuilding unnecessarily.
 - U3 implement host diagnostics first and typed admin operations in coherent increments. Test denied host permissions, path/argument restrictions, timeout and durable reconnect, authorized non-root diagnostics without workspace, and broker allow/deny for disposable fixtures. Service deployment changes only after separate review.
@@ -74,7 +76,9 @@ U3-B2 candidate adds owner-scoped non-root package status, APT dry-run plans and
 
 U1 implementation candidate: see WORKSPACE_ADMIN.md and PROJECT_STATE.md for configuration, local compatibility tests, and remaining gates. Retain per-workspace Git authorization (global allowlist excludes git until U2-G); global static policy is used for execute and formal validation, while interactive approval is execute-only. Do not change live configuration until reviewed rollout.
 
-## U5: External Agent Collaboration (owner direction, 2026-12-30 WIB)
+## U5: External Agent Collaboration (deferred by owner, 2026-12-30 WIB)
+
+Owner postponed this milestone due to Gemini quota limitations. Preserve the design only; do not implement, configure or connect Drive/rclone/Gemini unless owner reactivates U5. Focus on U4 and remaining host administration gates.
 
 Goal: MCP-SSH coordinates parallel development with external AI agents (initially ChatGPT and Gemini), without requiring those agents to hold SSH/GitHub credentials, run MCP, or access the VPS directly. GitHub remains the canonical source; Google Drive is an exchange channel, not the repository. Pilot WANUSADA: ChatGPT owns financial/Siskeudes modules; Gemini owns population modules. The owner decides requirements and shared-module ownership; ChatGPT integrates reviewed changes and publishes PRs under the existing repository policy. Generic feature, disabled by default, with no requirement for new LLM infrastructure or MCP-Gateway.
 
