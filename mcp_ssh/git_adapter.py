@@ -59,6 +59,7 @@ class GitAdapter:
         self.remote_reader=remote_reader
         self.publisher=publisher
         self.synchronizer=None
+        self.fetcher=None
         self.base_branch=None
     def _discard_capture(self,result):
         # Internal Git results never expose their capture IDs to callers.
@@ -91,8 +92,36 @@ class GitAdapter:
         if self.synchronizer is None:
             raise RuntimeError("trusted sync unavailable")
         return self.synchronizer(expected_remote=expected_remote,expected_head=self.head())
-    def branch(self,name):
-        self.command("switch","-c",name)
+    def fetch(self, expected_remote):
+        if self.fetcher is None:
+            raise RuntimeError("trusted fetch unavailable")
+        return self.fetcher(expected_remote=expected_remote)
+    def commit_exists(self, oid):
+        try:
+            return self.command("cat-file", "-t", oid).strip() == "commit"
+        except RuntimeError:
+            return False
+    def branch(self,name,base=None):
+        if base is None:
+            self.command("switch","-c",name)
+        else:
+            self.command("switch","--no-overwrite-ignore","-c",name,base)
+    def merge_ff(self, oid):
+        self.command("merge","--ff-only","--no-edit","--no-overwrite-ignore",oid)
+    def tag(self, name, oid):
+        self.command("tag", "--no-sign", name, oid)
+    def refs(self, kind, limit, prefix=""):
+        namespace = "refs/heads/" if kind == "branches" else "refs/tags/"
+        pattern = namespace + prefix + "*" if prefix else namespace
+        raw = self.command("for-each-ref", "--sort=refname", f"--count={limit+1}",
+                           "--format=%(refname)%09%(objectname)", pattern)
+        entries = []
+        for line in raw.splitlines():
+            ref, sep, oid = line.partition("\t")
+            if not sep or not ref.startswith(namespace) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid):
+                raise RuntimeError("invalid ref output")
+            entries.append({"name":ref[len(namespace):], "oid":oid})
+        return entries[:limit], len(entries)>limit
     def branch_exists(self,name):
         try:
             self.command("show-ref","--verify","--quiet","refs/heads/"+name)

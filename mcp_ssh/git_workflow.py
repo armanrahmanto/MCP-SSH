@@ -18,7 +18,7 @@ class GitWorkflow:
         revision=snapshot(root)
         def response(status,code,**data):
             return dict(status=status,summary=code,data=data)
-        if action not in ("review","status") and revision!=req["expected_revision"]:
+        if action not in ("review","status","refs") and revision!=req["expected_revision"]:
             return response("conflict","STALE_REVISION")
         git=self.adapter
         if action=="status":
@@ -26,7 +26,61 @@ class GitWorkflow:
             if snapshot(root)!=revision:
                 return response("conflict","STALE_REVISION")
             return response("ok","ok",**data)
+        if action=="refs":
+            prefix=payload.get("prefix","")
+            if prefix and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}",prefix):
+                return response("failed","INVALID_PREFIX")
+            try:
+                entries,more=git.refs(payload.get("kind","branches"),payload.get("limit",10),prefix)
+            except RuntimeError:
+                return response("failed","REFS_UNAVAILABLE")
+            if snapshot(root)!=revision:
+                return response("conflict","STALE_REVISION")
+            return response("ok","ok",entries=entries,more=more)
         head=git.head()
+        if action=="fetch":
+            if getattr(git,"fetcher",None) is None:
+                return response("denied","REMOTE_NOT_CONFIGURED")
+            try:
+                ref=git.fetch(payload["expected_remote_head"])
+            except SyncRejected as exc:
+                return response("conflict",str(exc))
+            if git.head()!=head or git.command("rev-parse","--verify",ref).strip()!=payload["expected_remote_head"]:
+                raise RuntimeError("fetch not verified")
+            return response("ok","ok",head=head,remote_head=payload["expected_remote_head"],ref=ref)
+        if action in ("merge","tag"):
+            target=payload["target_head"]
+            if not git.commit_exists(target):
+                return response("failed","COMMIT_NOT_FOUND")
+            if action=="merge":
+                info=git.status()
+                if info["dirty"]:
+                    return response("conflict","DIRTY_WORKTREE")
+                if info["branch"] is None:
+                    return response("conflict","BRANCH_REQUIRED")
+                if not git.ancestor(head,target):
+                    return response("conflict","NON_FAST_FORWARD")
+                try:
+                    git.merge_ff(target)
+                except RuntimeError:
+                    if snapshot(root)==revision:
+                        return response("failed","MERGE_REFUSED")
+                    raise
+                if git.head()!=target or git.status()["dirty"]:
+                    raise RuntimeError("merge not verified")
+                return response("ok","ok",head=target,fast_forward=head!=target)
+            name=payload["name"]
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}",name) or ".." in name or "//" in name:
+                return response("failed","INVALID_TAG")
+            try:
+                git.tag(name,target)
+            except RuntimeError:
+                if snapshot(root)==revision:
+                    return response("failed","TAG_REFUSED")
+                raise
+            if git.command("rev-parse","--verify","refs/tags/"+name).strip()!=target or git.head()!=head:
+                raise RuntimeError("tag not verified")
+            return response("ok","ok",head=head,tag=name,target_head=target)
         if action=="sync":
             data=git.status()
             if not data["sync_configured"]:
@@ -60,7 +114,22 @@ class GitWorkflow:
                 if git.status()["branch"]!=name:
                     raise RuntimeError("switch not verified")
             else:
-                git.branch(name)
+                base=payload.get("base_head")
+                if base is None:
+                    git.branch(name)
+                else:
+                    if git.status()["dirty"]:
+                        return response("conflict","DIRTY_WORKTREE")
+                    if not git.commit_exists(base):
+                        return response("failed","COMMIT_NOT_FOUND")
+                    try:
+                        git.branch(name,base)
+                    except RuntimeError:
+                        if snapshot(root)==revision:
+                            return response("failed","BRANCH_REFUSED")
+                        raise
+                    if git.head()!=base or git.status()["branch"]!=name:
+                        raise RuntimeError("branch not verified")
             return response("ok","ok",head=git.head())
         if action in ("push","publish") and isinstance(git,GitAdapter) and git.publisher is None:
             return response("denied","PUBLICATION_NOT_AUTHORIZED")
