@@ -117,14 +117,16 @@ def build_mcp(router,principal):
     for name in ("workspace","inspect","execute","patch","validate","git","job","checkpoint"):
         register(name)
     if getattr(router,"host",None) is not None:
-        from .host import HOST_SCHEMA
-        async def host(request: Annotated[dict, WithJsonSchema(HOST_SCHEMA)]) -> dict:
+        schema=router.host.schema
+        async def host(request: Annotated[dict, WithJsonSchema(schema)]) -> dict:
             import anyio
             return await anyio.to_thread.run_sync(router.call,principal,"host",request)
         server.tool(name="host", description=(
-            'Read-only explicit host context, no workspace. request={version:"1.0",target:"host",request_id,action,payload}. '
+            'Explicit host context, no workspace. request={version:"1.0",target:"host",request_id,action,payload}. '
             'catalog {}; diagnose {operations:[memory,disk,uptime,vmstat,processes,sockets,interfaces]}; '
             'service_status {service:"approved.service"}. Only owner-enabled operations and exact units. '
-            'Processes: top 25 RSS, no argv/names; sockets: aggregate only. No restart, shell or logs.'))(host)
+            'Processes: top 25 RSS, no argv/names; sockets: aggregate only. No shell or logs. ' +
+            ('service_restart {service}; restart_status {operation_id} (original restart request_id). Approved non-production only.'
+             if router.host.restart_enabled else 'Read-only; restart disabled.')))(host)
     return server
 

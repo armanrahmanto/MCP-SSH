@@ -60,6 +60,8 @@ Host jobs reuse persistent job infrastructure with separate context ownership an
 
 U3-A candidate adds a separate optional read-only host tool: owner-approved operation/unit catalog, batched resource diagnostics and exact named service properties. See HOST_DIAGNOSTICS.md. Existing eight contracts unchanged by default; restart, package provisioning, raw logs and host mutations remain U3-B, not implemented or activated.
 
+U3-B1 candidate adds optional controlled development service restart with durable request-ID receipts and owner-approved exact targets. See HOST_DIAGNOSTICS.md. Live/tunnel restart, dependency provisioning and raw journal/file access remain separately gated; no deployment.
+
 ## U4: migration and acceptance
 
 - U1 implement global policy resolver and dry-run importer; fixture with mixed legacy allowlists, grants/revocations and explicit denials. Test legacy compatibility, approved global reuse in two workspaces, unapproved/invalid command denial, principal restrictions and batch preflight. Verify no new permission before review; rollback to previous policy and server release.
