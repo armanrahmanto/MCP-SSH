@@ -90,3 +90,18 @@ After reconnect, inspect the workspace for its current revision and run one exec
 Clippy uses cargo clippy, not a separate cargo-clippy grant. pg_isready is not in the current reviewed groups or curated approval list; installation alone is insufficient and direct support requires a reviewed policy change. Do not bypass this through an interpreter. Missing offline dependencies require separate owner-approved dependency provisioning, not broader command or network privileges.
 
 Verified incident (2026-12-27): WANUSADA static Rust policy applied by owner; actual connector version checks 4/4 exit zero, Cargo/rustc 1.93.1, rustfmt 1.8.0, Clippy 0.1.93. Offline cargo check reached Cargo but failed on missing askama. No build success or PostgreSQL access claimed.
+
+
+## V3 U1 candidate: opt-in global command policy
+
+Existing configuration remains the default. Before activating a reviewed U1 release, on an idle server use its normal Python environment and trusted host config path:
+
+```sh
+python -m mcp_ssh /path/to/host-config.json --preview-global-policy
+```
+
+This emits a read-only report of proposed union of eligible legacy static commands, per-workspace static before/after sets, unknown/unresolved entries, and scoped approval records (when the existing ledger is readable). It does not modify config, grants, jobs, or workspace data. Review every added/removed command, resolve unknown entries, and do not proceed if approval inventory is unavailable. Catalog is not a substitute for actual host config. The old approval records are not transferred. The preview does not test command installation or execution in a sandbox.
+
+After owner review, back up existing config and release, then add the reviewed `global_command_policy` JSON object containing `revision` (nonempty version string), `groups` and `executables`. The preview placeholder revision must be replaced by an owner-chosen reviewed release/policy identifier. Root ownership is required. Do not remove old workspace lists: global groups and executables replace their non-Git policy in this mode; existing Git eligibility remains per workspace. This intentionally extends approved static coding commands to validate and patch validation as well as execute. Interactive grants remain execute-only, and new native elicitation explicitly states global scope across authorized workspaces. Host admin/shell and Git publication are not included. Existing sandbox, resource, cache, database and Git target controls remain unchanged. Revocation: change global policy revision or approval epoch; remove the global section to return to legacy scope and old static configuration; do not reuse a previously revoked revision/epoch. Existing legacy approval records remain for rollback, subject to the original epoch.
+
+Activate only during reviewed deployment with no pending jobs, backup and rollback. Actual host policy, command availability, migration preview, connector native elicitation and real cross-workspace execution still require acceptance. No automatic policy deployment or new root access.

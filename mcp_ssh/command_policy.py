@@ -51,3 +51,33 @@ class CommandPolicy:
         if command == "find" and any(a in {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"} for a in argv[1:]):
             raise PolicyDenied("find mutation/execution denied")
         return tuple(argv)
+
+
+@dataclass(frozen=True)
+class GlobalCommandPolicy:
+    """Opt-in static policy. Git stays under existing repository authorization."""
+    revision: str
+    policy: CommandPolicy
+
+    @classmethod
+    def from_config(cls, value):
+        if not isinstance(value, dict) or set(value) != {"revision", "groups", "executables"}:
+            raise ValueError("invalid global command policy fields")
+        revision = value["revision"]
+        if not isinstance(revision, str) or not 1 <= len(revision) <= 128:
+            raise ValueError("global policy revision required")
+        for key in ("groups", "executables"):
+            if not isinstance(value[key], list) or not all(isinstance(v, str) for v in value[key]):
+                raise ValueError("invalid global policy list")
+        groups, executables = map(frozenset, (value["groups"], value["executables"]))
+        if not groups <= GROUPS.keys() - {"git_read"}:
+            raise ValueError("invalid global policy group")
+        if not executables <= set().union(*(GROUPS[g] for g in groups)):
+            raise ValueError("unknown or non-global executable")
+        return cls(revision, CommandPolicy(groups, executables))
+
+    def for_workspace(self, legacy):
+        # Preserve Git eligibility; publishing and remote target are unchanged.
+        if "git_read" in legacy.groups and "git" in legacy.executables:
+            return CommandPolicy(self.policy.groups | {"git_read"}, self.policy.executables | {"git"})
+        return self.policy
