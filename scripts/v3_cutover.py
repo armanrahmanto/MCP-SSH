@@ -19,6 +19,7 @@ UNIT="mcp-tunnel.service"
 USER="mcpdev"
 PYTHON="/home/mcpdev/.venv/bin/python3"
 BASE=Path("/var/backups")
+RUNTIME_DIRS=("mcp_ssh","schemas")
 
 
 def run(*args, **kwargs):
@@ -37,6 +38,8 @@ def trusted_dir(path):
 
 def source_files(root):
     """Compare deployed source, independent of generated interpreter caches."""
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise ValueError("unexpected release directory")
     entries={}
     for path in root.rglob("*"):
         rel=path.relative_to(root)
@@ -49,6 +52,37 @@ def source_files(root):
             raise ValueError("unexpected release entry")
         entries[str(rel)]=path.read_bytes()
     return entries
+
+
+def verify_runtime(live, previous):
+    for name in RUNTIME_DIRS:
+        if source_files(live/name)!=source_files(previous/name):
+            raise RuntimeError("installed previous runtime differs: "+name)
+
+
+def copy_runtime(source, dest, prefix=""):
+    for name in RUNTIME_DIRS:
+        files=source_files(source/name)
+        if not files or (name=="schemas" and not {"protocol.json","response-data.json"}<=files.keys()):
+            raise RuntimeError("incomplete runtime: "+name)
+        target=dest/(prefix+name)
+        shutil.copytree(source/name,target,ignore=shutil.ignore_patterns("__pycache__","*.pyc"))
+        if source_files(target)!=files:
+            raise RuntimeError("runtime copy differs: "+name)
+
+
+def swap_runtime(live, stage, moved):
+    for name in RUNTIME_DIRS:
+        os.rename(live/name,stage/("previous-"+name))
+        moved.append(name)
+        os.rename(stage/name,live/name)
+
+
+def restore_runtime(live, stage, moved):
+    for name in reversed(moved):
+        if (live/name).exists():
+            os.rename(live/name,stage/("failed-"+name))
+        os.rename(stage/("previous-"+name),live/name)
 
 
 def ledger(state, expected):
@@ -108,8 +142,7 @@ def main():
             raise RuntimeError("checkout not clean")
     if (LIVE/"REVISION").read_text().strip()!=args.previous_sha:
         raise RuntimeError("installed revision changed")
-    if source_files(LIVE/"mcp_ssh")!=source_files(args.previous/"mcp_ssh"):
-        raise RuntimeError("installed previous source differs")
+    verify_runtime(LIVE,args.previous)
     launcher=Path("/home/mcpdev/server.py")
     if not launcher.is_file() or str(LIVE) not in launcher.read_text():
         raise RuntimeError("verify actual launcher location before cutover")
@@ -139,18 +172,17 @@ def main():
     # Separate staging directory on same filesystem as live package; no dependency downloads.
     stage=Path(tempfile.mkdtemp(prefix=".mcp-ssh-v3-",dir=LIVE))
     stage.chmod(0o755)
-    shutil.copytree(args.candidate/"mcp_ssh",stage/"mcp_ssh",ignore=shutil.ignore_patterns("__pycache__","*.pyc"))
-    for p in (stage/"mcp_ssh").rglob("*"):
+    copy_runtime(args.candidate,stage)
+    for p in stage.rglob("*"):
         info=p.lstat()
         if info.st_uid!=0 or info.st_mode&0o022 or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
-            raise RuntimeError("untrusted staged package")
+            raise RuntimeError("untrusted staged runtime")
     # Import only, not live state or config. Workdir is stage.
     run("runuser","-u",USER,"--",PYTHON,"-B","-c","import mcp_ssh.__main__",cwd=stage)
     print("Protected backup:",backup,flush=True)
     stopped=False
-    swapped=False
+    moved=[]
     started_candidate=False
-    old_package=stage/"previous-mcp_ssh"
     try:
         # Recheck immediately before stop. Owner must pause all MCP requests.
         ledger(state,expected)
@@ -171,7 +203,8 @@ def main():
         if not launcher.is_file() or str(LIVE) not in launcher.read_text():
             raise RuntimeError("verify actual launcher location before cutover")
         shutil.copy2(launcher,backup/"server.py")
-        shutil.copytree(LIVE/"mcp_ssh",backup/"previous-mcp_ssh",ignore=shutil.ignore_patterns("__pycache__","*.pyc"))
+        verify_runtime(LIVE,args.previous)
+        copy_runtime(LIVE,backup,prefix="previous-")
         with (backup/"unit.txt").open("w") as f:
             run("systemctl","cat",UNIT,stdout=f)
         run("tar","--one-file-system","--acls","--xattrs","-cpf",str(backup/"state.tar"),"-C",str(state),".")
@@ -185,14 +218,12 @@ def main():
             if db.execute("PRAGMA integrity_check").fetchall()!=[("ok",)]:
                 raise RuntimeError("backup SQLite integrity failure")
         shutil.rmtree(restored)
-        # Policy and workspace mounts are untouched. Preserve original package by rename.
-        os.rename(LIVE/"mcp_ssh",old_package)
-        swapped=True
-        os.rename(stage/"mcp_ssh",LIVE/"mcp_ssh")
+        # Policy and workspace mounts are untouched. Preserve both runtime directories.
+        swap_runtime(LIVE,stage,moved)
         install_marker(args.candidate_sha)
         if cfg.read_bytes()!=original_cfg:
             raise RuntimeError("configuration changed at cutover")
-        print("Backup verified; previous package:",old_package,flush=True)
+        print("Backup verified; previous runtime directories in:",stage,flush=True)
         started_candidate=True
         run("systemctl","start",UNIT)
         if show("ActiveState")!="active":
@@ -200,11 +231,9 @@ def main():
         stopped=False
         print("V3 service active; unchanged legacy configuration. Refresh connector and verify all workspaces.",flush=True)
     except BaseException:
-        if swapped and not started_candidate:
+        if moved and not started_candidate:
             # Candidate never started: no candidate state changes possible.
-            if (LIVE/"mcp_ssh").exists():
-                os.rename(LIVE/"mcp_ssh",stage/"failed-mcp_ssh")
-            os.rename(old_package,LIVE/"mcp_ssh")
+            restore_runtime(LIVE,stage,moved)
             install_marker(args.previous_sha)
         if stopped and not started_candidate:
             run("systemctl","start",UNIT)
