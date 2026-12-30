@@ -116,3 +116,18 @@ The runner binds just that venv read-only at /venv for the selected workspace, m
 Formal validation uses the same immutable venv and existing clean writable scratch. Source revision unchanged; validation evidence for opted-in environments is keyed by context identity, and a newly configured revision does not inherit legacy validation evidence. Job submission persists a context digest and rechecks workspace/policy/context before executing. Legacy job results and evidence tables are unchanged. Do not mutate a registered runtime while the service is running; stop idle jobs, provision a new verified runtime, use a fresh revision and restart via the reviewed rollout/rollback process. Rollback to legacy config removes the environment field (do not delete existing data or reuse a revoked runtime revision).
 
 Local tests exercise two actual distinct Python fixture environments and verify sandbox arguments, clean cache, denial of escaping symlinks, scoped validation evidence and changed job context. The local executor's bubblewrap namespace probe was denied; actual delegated runtime and WANUSADA regression smoke must be checked during staging. This is not installation or production activation.
+
+
+## V3 U2-G candidate: additive Git operations
+
+Same v1.0 git tool and workspace authorization. Existing request shapes remain valid; connector refresh is required only to discover new actions. Each mutation requires a fresh request ID and current expected_revision. No changes to remote credentials, workspace registration, or publication privileges.
+
+| Action | Payload | Behavior |
+| --- | --- | --- |
+| fetch | expected_remote_head (exact SHA-1 from approved remote) | Imports only configured base branch into refs/mcp/approved-base; does not checkout, merge, or change tracked/untracked working files. May update FETCH_HEAD and object store. Rejects stale remote and non-fast-forward updates to the dedicated ref. |
+| branch | name, optional base_head (exact local commit) | Legacy behavior unchanged if omitted; explicit base requires clean worktree and refuses ignored-file overwrite. |
+| merge | target_head (exact local commit) | Local fast-forward only, clean attached branch, no forced overwrite or divergent merge. Run validation/review before publishing newly integrated tree. |
+| tag | name, target_head (exact local commit) | Creates local lightweight tag; no overwrite, tag push or deletion. |
+| refs | optional kind (branches/tags), prefix, limit (1–20) | Bounded read-only listing with more flag; use narrower prefix if more/oversized output. Not arbitrary full pagination. |
+
+Use fetch while working on a feature to obtain the exact approved base, then create a clean integration branch from that commit for imported external-AI work. The prior dirty feature remains untouched by fetch, but branch switching still waits for a clean worktree. For multiple diverged feature branches use review/import on a new integration branch or GitHub PR; do not force merge or rewrite history. GitHub connector remains the reviewed PR/CI/merge path; configured direct publication still requires prior review, validation and exact remote head. Existing diff review already supports artifact paging up to the bounded 256 KiB; no limit change. Arbitrary remote refs, divergent automatic merges, stash/pop, submodule network updates and multi-commit direct push are deferred for separately reviewed needs. No generic shell/Git mutation allowlist or host changes.

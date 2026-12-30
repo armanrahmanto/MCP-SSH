@@ -861,6 +861,10 @@
                 "name": {
                   "type": "string",
                   "minLength": 1
+                },
+                "base_head": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
                 }
               },
               "required": [
@@ -1177,6 +1181,204 @@
             "action",
             "payload",
             "expected_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "workspace_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "request_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "action": {
+              "const": "fetch"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "expected_remote_head": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                }
+              },
+              "required": [
+                "expected_remote_head"
+              ],
+              "additionalProperties": false
+            },
+            "expected_revision": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "version",
+            "workspace_id",
+            "request_id",
+            "action",
+            "payload",
+            "expected_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "workspace_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "request_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "action": {
+              "const": "merge"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "target_head": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                }
+              },
+              "required": [
+                "target_head"
+              ],
+              "additionalProperties": false
+            },
+            "expected_revision": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "version",
+            "workspace_id",
+            "request_id",
+            "action",
+            "payload",
+            "expected_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "workspace_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "request_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "action": {
+              "const": "tag"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "target_head": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                }
+              },
+              "required": [
+                "name",
+                "target_head"
+              ],
+              "additionalProperties": false
+            },
+            "expected_revision": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "version",
+            "workspace_id",
+            "request_id",
+            "action",
+            "payload",
+            "expected_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "workspace_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "request_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "action": {
+              "const": "refs"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "branches",
+                    "tags"
+                  ]
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20
+                },
+                "prefix": {
+                  "type": "string",
+                  "maxLength": 128
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "version",
+            "workspace_id",
+            "request_id",
+            "action",
+            "payload"
           ],
           "additionalProperties": false
         }

@@ -85,6 +85,31 @@ class TrustedRemoteTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             remote.push(expected_remote=self.new,expected_head=self.new,expected_diff="")
 
+    def test_fetch_approved_base_preserves_dirty_feature_and_rejects_stale(self):
+        clone=self.work.parent/"fetch-clone"
+        git(self.work.parent,"clone","-b","main",str(self.remote),str(clone))
+        git(clone,"switch","-c","feature")
+        (clone/"file").write_text("local edit")
+        (clone/"new").write_text("untracked")
+        self.publisher.push(expected_remote=self.old,expected_head=self.new,
+                            expected_diff=git(self.work,"diff",self.old,self.new))
+        remote=LocalRemote(RemoteTarget("https://example.org/repo.git","main",allow_push=False),
+                           LocalAdapter(clone),clone,self.state)
+        remote.fixture=self.remote
+        from mcp_ssh.git_adapter import SyncRejected
+        with self.assertRaisesRegex(SyncRejected,"STALE_REMOTE"):
+            remote.fetch(expected_remote=self.old)
+        ref=remote.fetch(expected_remote=self.new)
+        self.assertEqual(ref,"refs/mcp/approved-base")
+        self.assertEqual(git(clone,"rev-parse",ref),self.new)
+        self.assertEqual(git(clone,"rev-parse","HEAD"),self.old)
+        self.assertEqual(git(clone,"rev-parse","--abbrev-ref","HEAD"),"feature")
+        self.assertEqual((clone/"file").read_text(),"local edit")
+        self.assertEqual((clone/"new").read_text(),"untracked")
+        self.assertEqual(remote.fetch(expected_remote=self.new),ref)
+        self.assertFalse(list(clone.glob(".mcp-sync-*")))
+        self.assertFalse(list(self.state.iterdir()))
+
     def test_reject_intermediate_history(self):
         third = self.commit("third")
         with self.assertRaises(RuntimeError):

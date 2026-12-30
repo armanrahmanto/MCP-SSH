@@ -23,8 +23,8 @@ def validate_action_response(tool, action, response):
             raise ContractError("accepted execution requires job id")
         if status == "ok" and (not data.get("steps") or any(s["status"] != "ok" or s["exit_code"] != 0 for s in data["steps"])):
             raise ContractError("successful execution requires successful steps")
-    if tool == "git" and status == "ok" and action not in ("status","sync"):
-        required = {"review": "review_id", "branch": "head", "switch": "head", "commit": "committed", "push": "pushed", "publish": "pushed"}[action]
+    if tool == "git" and status == "ok" and action not in ("status","sync","refs"):
+        required = {"review": "review_id", "branch": "head", "switch": "head", "commit": "committed", "push": "pushed", "publish": "pushed", "fetch":"ref", "merge":"head", "tag":"tag"}[action]
         if not data.get(required) or (action == "publish" and not data.get("committed")):
             raise ContractError("missing git success evidence")
     if tool == "patch" and status == "ok" and data["rollback"] != "not_needed":

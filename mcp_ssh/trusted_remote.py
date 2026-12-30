@@ -6,6 +6,7 @@ import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -132,56 +133,89 @@ class TrustedRemote:
             source.unlink(missing_ok=True)
         return dest
 
+    def _download(self, root, expected_remote, ancestor=None):
+        try:
+            self._git(root,"init","--bare","--template=")
+            if self._remote_head(root)!=expected_remote:
+                raise SyncRejected("STALE_REMOTE")
+            if ancestor==expected_remote:
+                return None
+            self._git(root,"fetch","--no-tags","--no-recurse-submodules",self.target.url,
+                      self.target.ref+":refs/heads/sync")
+            if self._git(root,"rev-parse","refs/heads/sync")!=expected_remote:
+                raise SyncRejected("STALE_REMOTE")
+            if ancestor is not None:
+                try:
+                    self._git(root,"merge-base","--is-ancestor",ancestor,expected_remote)
+                except RuntimeError:
+                    raise SyncRejected("NON_FAST_FORWARD") from None
+            bundle=root/"incoming.bundle"
+            self._git(root,"bundle","create",str(bundle),"refs/heads/sync")
+            if not 0 < bundle.stat().st_size <= MAX_BUNDLE:
+                raise SyncRejected("BUNDLE_LIMIT")
+            if self._remote_head(root)!=expected_remote:
+                raise SyncRejected("STALE_REMOTE")
+            return bundle
+        except (OSError,RuntimeError) as exc:
+            if isinstance(exc,SyncRejected):
+                raise
+            raise SyncRejected("REMOTE_UNAVAILABLE") from None
+
+    @contextmanager
+    def _import_bundle(self,bundle,expected_remote):
+        name=".mcp-sync-"+uuid4().hex+".bundle"
+        dest=self.workspace/name
+        # Exclusive creation; no overwrite of files already in the workspace.
+        with dest.open("xb") as out:
+            try:
+                with bundle.open("rb") as incoming:
+                    while chunk:=incoming.read(65536):
+                        out.write(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+                self.adapter.command("fetch","--no-tags","--no-recurse-submodules","./"+name,"refs/heads/sync")
+                if self.adapter.command("rev-parse","FETCH_HEAD").strip()!=expected_remote:
+                    raise RuntimeError("bundle head mismatch")
+                yield
+            finally:
+                dest.unlink(missing_ok=True)
+
     def sync(self, *, expected_remote, expected_head):
-        """Fetch only the configured ref in disposable trusted state; import inside sandbox."""
+        """Fetch approved ref and fast-forward only the approved checked-out branch."""
         if not OID.fullmatch(expected_remote) or not OID.fullmatch(expected_head):
             raise SyncRejected("INVALID_HEAD")
         with tempfile.TemporaryDirectory(dir=self.state) as directory:
-            root=Path(directory)
-            try:
-                self._git(root,"init","--bare","--template=")
-                if self._remote_head(root)!=expected_remote:
-                    raise SyncRejected("STALE_REMOTE")
-                if expected_head==expected_remote:
-                    return
-                self._git(root,"fetch","--no-tags","--no-recurse-submodules",self.target.url,
-                          self.target.ref+":refs/heads/sync")
-                if self._git(root,"rev-parse","refs/heads/sync")!=expected_remote:
-                    raise SyncRejected("STALE_REMOTE")
-                try:
-                    self._git(root,"merge-base","--is-ancestor",expected_head,expected_remote)
-                except RuntimeError:
-                    raise SyncRejected("NON_FAST_FORWARD") from None
-                bundle=root/"incoming.bundle"
-                self._git(root,"bundle","create",str(bundle),"refs/heads/sync")
-                if not 0 < bundle.stat().st_size <= MAX_BUNDLE:
-                    raise SyncRejected("BUNDLE_LIMIT")
-                if self._remote_head(root)!=expected_remote:
-                    raise SyncRejected("STALE_REMOTE")
-            except (OSError,RuntimeError) as exc:
-                if isinstance(exc,SyncRejected):
-                    raise
-                raise SyncRejected("REMOTE_UNAVAILABLE") from None
+            bundle=self._download(Path(directory),expected_remote,ancestor=expected_head)
+            if bundle is None:
+                return
             if self.adapter.head()!=expected_head or self.adapter.status()["dirty"] or self.adapter.status()["branch"]!=self.target.branch:
                 raise SyncRejected("WORKTREE_CHANGED")
-            name=".mcp-sync-"+uuid4().hex+".bundle"
-            dest=self.workspace/name
-            # Exclusive creation; no overwrite of files already in the workspace.
-            with dest.open("xb") as out:
-                try:
-                    with bundle.open("rb") as incoming:
-                        while chunk:=incoming.read(65536):
-                            out.write(chunk)
-                    out.flush()
-                    os.fsync(out.fileno())
-                    self.adapter.command("fetch","--no-tags","--no-recurse-submodules","./"+name,"refs/heads/sync")
-                    if self.adapter.command("rev-parse","FETCH_HEAD").strip()!=expected_remote:
-                        raise RuntimeError("bundle head mismatch")
-                    self.adapter.command("merge","--ff-only","--no-edit","--no-overwrite-ignore","FETCH_HEAD")
-                finally:
-                    dest.unlink(missing_ok=True)
+            with self._import_bundle(bundle,expected_remote):
+                self.adapter.command("merge","--ff-only","--no-edit","--no-overwrite-ignore","FETCH_HEAD")
             if self.adapter.head()!=expected_remote:
                 raise RuntimeError("sync head mismatch")
+
+    def fetch(self, *, expected_remote):
+        """Import the approved pinned base into a dedicated local ref, never checkout."""
+        if not OID.fullmatch(expected_remote):
+            raise SyncRejected("INVALID_HEAD")
+        ref="refs/mcp/approved-base"
+        try:
+            previous=self.adapter.command("show-ref","--verify","--hash",ref).strip()
+        except (RuntimeError,subprocess.CalledProcessError):
+            previous="0"*40
+        if not OID.fullmatch(previous):
+            raise SyncRejected("INVALID_HEAD")
+        with tempfile.TemporaryDirectory(dir=self.state) as directory:
+            bundle=self._download(Path(directory),expected_remote,
+                                  ancestor=None if previous=="0"*40 else previous)
+            if bundle is None:
+                return ref
+            with self._import_bundle(bundle,expected_remote):
+                self.adapter.command("update-ref","--no-deref",ref,expected_remote,previous)
+            if self.adapter.command("rev-parse","--verify",ref).strip()!=expected_remote:
+                raise RuntimeError("fetch ref mismatch")
+            return ref
 
     def push(self, *, expected_remote, expected_head, expected_diff):
         if not self.target.allow_push:
@@ -231,6 +265,7 @@ def remote_adapter_factory(backend_factory, targets, state_directory):
             remote = TrustedRemote(targets[workspace_id], adapter, workspace.root, state_directory)
             adapter.remote_reader = remote.remote_head
             adapter.synchronizer = remote.sync
+            adapter.fetcher = remote.fetch
             adapter.base_branch = remote.target.branch
             if remote.target.allow_push:
                 adapter.publisher = remote.push
