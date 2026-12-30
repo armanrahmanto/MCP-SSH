@@ -25,7 +25,7 @@ class EnvironmentTests(unittest.TestCase):
                 cache = root/version
                 cache.mkdir(mode=0o700)
                 venv = cache/"python-venv"
-                subprocess.run(["/usr/bin/python3", "-m", "venv", "--without-pip", str(venv)], check=True)
+                subprocess.run(["/usr/bin/python3", "-m", "venv", "--without-pip", "--copies", str(venv)], check=True)
                 python = venv/"bin/python"
                 site = Path(subprocess.check_output([str(python), "-c", "import sysconfig;print(sysconfig.get_path('purelib'))"], text=True).strip())
                 (site/"u2_fixture.py").write_text(f"VERSION = {version!r}\n")

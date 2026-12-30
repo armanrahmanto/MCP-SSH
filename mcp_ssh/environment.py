@@ -51,10 +51,12 @@ class EnvironmentProfile:
                     raise ResourceUnavailable("environment is not owner controlled")
                 if stat.S_ISLNK(info.st_mode):
                     target = path.resolve(strict=True)
-                    if not target.is_relative_to(root) and not (
-                            path.parent == root / "bin" and path.name.startswith("python")
-                            and target.is_relative_to("/usr/bin") and target.name.startswith("python")):
-                        raise ResourceUnavailable("environment symlink escapes runtime")
+                    link = Path(os.readlink(path))
+                    internal = not link.is_absolute() and target.is_relative_to(root)
+                    interpreter = (path.parent == root / "bin" and path.name.startswith("python")
+                                   and target.is_relative_to("/usr/bin") and target.name.startswith("python"))
+                    if not internal and not interpreter:
+                        raise ResourceUnavailable(f"environment symlink escapes runtime: {path.relative_to(root)}")
                 elif not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)) or info.st_mode & 0o022:
                     raise ResourceUnavailable("invalid or writable environment member")
         cfg = root / "pyvenv.cfg"
