@@ -10,6 +10,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 from .artifacts import redact
 from .contracts import ContractError, SCHEMA, _size, validate_response
+from . import host_dependencies
 
 COMMANDS = {
     "memory": ("/usr/bin/free", "-m"),
@@ -47,6 +48,11 @@ ADMIN_SCHEMA = dict(HOST_SCHEMA, properties=dict(PROPERTIES,
     oneOf=HOST_SCHEMA["oneOf"]+[
         dict(properties={"action":{"const":action},"payload":payload})
         for action,payload in ADMIN_PAYLOADS.items()])
+EXTRA_PAYLOADS = {
+    "package_status":host_dependencies.PAYLOAD,
+    "package_plan":host_dependencies.PAYLOAD,
+    "journal_summary":PAYLOADS["service_status"],
+}
 ENV = {"PATH":"/usr/bin:/usr/sbin", "LANG":"C", "LC_ALL":"C",
        "SYSTEMD_PAGER":"cat", "SYSTEMD_COLORS":"0", "SYSTEMD_PAGERSECURE":"1"}
 MAX_CAPTURE = 16384
@@ -110,12 +116,28 @@ def capture(argv, timeout=TIMEOUT, limit=MAX_CAPTURE):
 
 class HostDiagnostics:
     def __init__(self, principal, config):
-        if not principal or not isinstance(config, dict) or not {"operations","services"} <= set(config) <= {"operations","services","restart_enabled"}:
+        if not principal or not isinstance(config, dict) or not {"operations","services"} <= set(config) <= {"operations","services","restart_enabled","packages","journal_services"}:
             raise ValueError("invalid host diagnostics policy")
         self.restart_enabled = config.get("restart_enabled",False)
         if type(self.restart_enabled) is not bool:
             raise ValueError("invalid restart policy")
-        self.schema = ADMIN_SCHEMA if self.restart_enabled else HOST_SCHEMA
+        base = ADMIN_SCHEMA if self.restart_enabled else HOST_SCHEMA
+        packages=config.get("packages",[])
+        journals=config.get("journal_services",[])
+        if (not isinstance(packages,list) or len(packages)>64
+                or any(not isinstance(x,str) or not re.fullmatch(host_dependencies.PACKAGE,x) for x in packages)
+                or len(packages)!=len(set(packages))
+                or not isinstance(journals,list) or len(journals)>32
+                or any(not isinstance(x,str) or not re.fullmatch(UNIT,x) for x in journals)
+                or len(journals)!=len(set(journals))):
+            raise ValueError("invalid dependency or journal policy")
+        self.packages,self.journals=frozenset(packages),frozenset(journals)
+        extras={k:v for k,v in EXTRA_PAYLOADS.items() if self.packages and k.startswith("package_")}
+        if self.journals:
+            extras["journal_summary"]=EXTRA_PAYLOADS["journal_summary"]
+        self.schema = dict(base,properties=dict(base["properties"],
+            action=dict(enum=base["properties"]["action"]["enum"]+list(extras))),
+            oneOf=base["oneOf"]+[dict(properties={"action":{"const":k},"payload":v}) for k,v in extras.items()]) if extras else base
         self.validator = Draft202012Validator(self.schema)
         ops, units = config["operations"], config["services"]
         if (not isinstance(ops,list) or any(not isinstance(x,str) or x not in COMMANDS for x in ops)
@@ -139,6 +161,10 @@ class HostDiagnostics:
         if action == "catalog":
             result.update(status="ok",summary="ok",data={"operations":sorted(self.operations),
                                                         "services":sorted(self.services)})
+            if self.packages:
+                result["data"]["packages"]=sorted(self.packages)
+            if self.journals:
+                result["data"]["journal_services"]=sorted(self.journals)
             if self.restart_enabled:
                 from . import host_admin
                 try:
@@ -149,6 +175,8 @@ class HostDiagnostics:
             return result
         if action in ADMIN_PAYLOADS:
             return self.admin(action,request,result)
+        if action in EXTRA_PAYLOADS:
+            return self.extra(action,payload,result)
         if action == "diagnose":
             if not set(payload["operations"]) <= self.operations:
                 return result  # whole-batch preflight
@@ -183,6 +211,30 @@ class HostDiagnostics:
             result.update(status="ok" if count==len(readings) else "partial" if count else "failed",
                           summary="ok" if count==len(readings) else "HOST_DIAGNOSTIC_INCOMPLETE",
                           data={"readings":readings})
+            try:
+                validate_response(result)
+            except ContractError:
+                result.update(status="failed",summary="OUTPUT_LIMIT",data={})
+            return result
+        finally:
+            self.lock.release()
+
+    def extra(self,action,payload,result):
+        if action=="journal_summary":
+            if payload["service"] not in self.journals:
+                return result
+            argument=payload["service"]
+        else:
+            if not set(payload["packages"])<=self.packages:
+                return result
+            argument=payload["packages"]
+        if not self.lock.acquire(blocking=False):
+            result.update(status="failed",summary="HOST_BUSY")
+            return result
+        try:
+            operation=getattr(host_dependencies,action)
+            status,summary,data=operation(argument,capture)
+            result.update(status=status,summary=summary,data=data)
             try:
                 validate_response(result)
             except ContractError:

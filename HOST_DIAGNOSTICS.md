@@ -40,3 +40,28 @@ Example owner-only staging layout (illustrative defaults in the two `deploy/mcp-
 Receipt is written and fsynced before acknowledgement (running/accepted, not success) and survives disconnect. Exact old request IDs are idempotent, mismatched service is conflict. Timeout, nonzero mutation exit or unverified changed invocation yields uncertain (systemd may still be operating); running/uncertain blocks ALL new restarts until an owner verifies actual state and reconciles the protected receipt, never automatic retry. Failed before mutation is distinct. Socket requests serialized, 256 receipt cap, no automatic eviction or replay of archived IDs; owner must stop and plan a retention migration when full. Read status using original operation ID, not the poll request ID. A missing/unavailable receipt after a transport error is not permission to issue another ID. This is a one-principal owner-authorized staging feature, not per-client approval for high-impact actions. The broker records no raw command output.
 
 Acceptance: disposable non-root long-running test unit with no production dependencies; verify actual peer UID and socket not visible from workspace sandbox, initial/final InvocationIDs, real restart and application probe, no duplicate restart when client disconnects or retries same ID, deny unknown/root/production unit and mismatched ID, owner reconciliation after worker interruption, ordinary workspace calls remain unchanged. No actual root execution/systemd restart performed by development tests. Tunnel restart, package provisioning, journal and host file access remain separately gated; verify rollback/recovery before any self-restart.
+
+## U3-B2: dependency preflight and journal metadata
+
+Optional additions to root-owned host_diagnostics configuration (no duplication in workspace allowlists):
+
+```json
+"packages": ["gcc", "libpq-dev", "python3-venv"],
+"journal_services": ["example-test.service"]
+```
+
+Omit either field (or use an empty list) to keep its actions undiscoverable. A package list enables package_status and package_plan; an exact-unit journal list enables journal_summary, independent of service_status and restart authorization. No new MCP tools or root broker privileges. Debian/Ubuntu-specific preflight; other systems report executable unavailable. Example requests:
+
+```json
+{"version":"1.0","target":"host","request_id":"dep-001","action":"package_status","payload":{"packages":["gcc","libpq-dev"]}}
+{"version":"1.0","target":"host","request_id":"dep-002","action":"package_plan","payload":{"packages":["gcc","libpq-dev"]}}
+{"version":"1.0","target":"host","request_id":"log-001","action":"journal_summary","payload":{"service":"example-test.service"}}
+```
+
+Maximum eight distinct exact approved package names per request, entire batch preauthorized. dpkg-query returns validated name/version/status; nonzero/missing/unreadable status is not proof of absence. apt-cache policy must identify the exact requested names and candidate versions. APT is always non-root, fixed simulate/no-remove/no-recommends, with local package lists only; no update, download, actual install, arbitrary flags, inherited configuration environment, shell or source modification. 15-second simulated solver and 3-second cache lookup per package, bounded capture, maximum 64 transaction rows. Parse only C-locale package transaction rows and reconcile install/upgrade/removal counts with summary; unknown output or removals fail closed. Return structured versions and action types with SHA256 of the reported plan, not raw output or package repository credentials. A digest fingerprints the reported simulation only (not a transaction lock, artifact digest, reproducible package set or installation authorization). Dependencies beyond the requested allowlist are visible for owner review, not automatically approved.
+
+Journal summaries are non-root, exact explicitly approved service, current boot, last 20 accessible entries of priorities 0–4, five-second timeout. Return counts per priority and most recent timestamp (microseconds since Unix epoch); never return MESSAGE, cursor, environment, raw logs or stored credentials. No journal group membership or permission change. Zero visible entries may mean no matching messages OR inaccessible journal, not proof that service is healthy. Actual application troubleshooting may require owner-provided sanitized logs. No application health test.
+
+Staging: validate real package status for known present/absent packages, dry-run against known staged local APT cache (including dependency/upgrade and failed resolution), compare report to owner-side simulation, and check a disposable service with synthetic warning records and credential-like message text. Verify non-root permissions, unavailable tools and denied targets. Local tests exercise actual schema and mocked subprocess outputs; the development container has no usable APT package index/installed package metadata and no visible journal entries, so successful real solver/journal evidence is pending.
+
+System-wide installation is NOT implemented in this increment. APT maintainer scripts, dependency upgrades and service restarts can change unrelated workloads even for an allowed package. Do not pass the simulation digest to a generic privileged apt executor. Next: reviewed stage-only installation lifecycle using exact resolved package/artifact set, owner approval, independent maintenance and rollback gate; no production package or tunnel restart before actual isolated acceptance. Existing restart broker and all workspaces unchanged.
