@@ -3,13 +3,16 @@ from .contracts import SCHEMA, validate_request
 from .response_data import validate_action_response
 
 class Router:
-    def __init__(self,context,execution,changes,git=None,jobs=None,checkpoints=None,artifact_store=None,registry=None,workspace_admin=None,command_approval=None):
+    def __init__(self,context,execution,changes,git=None,jobs=None,checkpoints=None,artifact_store=None,registry=None,workspace_admin=None,command_approval=None,host=None):
         self.context,self.execution,self.changes=context,execution,changes
         self.artifact_store,self.registry=artifact_store,registry
         self.workspace_admin=workspace_admin
         self.command_approval=command_approval
+        self.host=host
         self.optional={"git":git,"job":jobs,"checkpoint":checkpoints}
     def call(self,principal,tool,request):
+        if tool == "host" and self.host is not None:
+            return self.host.run(principal,request)
         validate_request(tool,request)
         action=request["action"]
         if (tool,action) in (("workspace","inspect"),("inspect","query")):
@@ -113,5 +116,15 @@ def build_mcp(router,principal):
             + descriptions[name]))(invoke)
     for name in ("workspace","inspect","execute","patch","validate","git","job","checkpoint"):
         register(name)
+    if getattr(router,"host",None) is not None:
+        from .host import HOST_SCHEMA
+        async def host(request: Annotated[dict, WithJsonSchema(HOST_SCHEMA)]) -> dict:
+            import anyio
+            return await anyio.to_thread.run_sync(router.call,principal,"host",request)
+        server.tool(name="host", description=(
+            'Read-only explicit host context, no workspace. request={version:"1.0",target:"host",request_id,action,payload}. '
+            'catalog {}; diagnose {operations:[memory,disk,uptime,vmstat,processes,sockets,interfaces]}; '
+            'service_status {service:"approved.service"}. Only owner-enabled operations and exact units. '
+            'Processes: top 25 RSS, no argv/names; sockets: aggregate only. No restart, shell or logs.'))(host)
     return server
 
