@@ -1,0 +1,12 @@
+[Unit]
+Description=MCP SSH owner-approved development restart broker socket
+
+[Socket]
+ListenStream=/run/mcp-ssh-host-admin.sock
+SocketUser=mcpdev
+SocketGroup=mcpdev
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

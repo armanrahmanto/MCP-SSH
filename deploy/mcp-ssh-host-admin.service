@@ -1,0 +1,21 @@
+[Unit]
+Description=MCP SSH owner-approved development restart broker
+Requires=mcp-ssh-host-admin.socket
+After=mcp-ssh-host-admin.socket
+
+[Service]
+Type=simple
+User=root
+Group=root
+# Owner-installed immutable release + dependencies, never the dev checkout.
+ExecStart=/opt/mcp-ssh-host-admin/venv/bin/python -I -c "import sys; sys.path.insert(0, '/opt/mcp-ssh-host-admin/release'); from mcp_ssh.host_admin import worker; worker()"
+WorkingDirectory=/
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/mcp-ssh-host-admin/receipts /var/lib/mcp-ssh-host-admin/broker.lock
+UMask=0077
+Restart=on-failure
+TimeoutStopSec=70

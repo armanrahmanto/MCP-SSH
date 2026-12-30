@@ -37,7 +37,16 @@ HOST_SCHEMA = dict(type="object", properties=PROPERTIES, required=list(PROPERTIE
     additionalProperties=False, oneOf=[
         dict(properties={"action":{"const":action},"payload":payload})
         for action,payload in PAYLOADS.items()])
-VALIDATOR = Draft202012Validator(HOST_SCHEMA)
+ADMIN_PAYLOADS = {
+    "service_restart": PAYLOADS["service_status"],
+    "restart_status": dict(type="object", properties={"operation_id":PROPERTIES["request_id"]},
+                           required=["operation_id"], additionalProperties=False),
+}
+ADMIN_SCHEMA = dict(HOST_SCHEMA, properties=dict(PROPERTIES,
+    action=dict(enum=list(PAYLOADS)+list(ADMIN_PAYLOADS))),
+    oneOf=HOST_SCHEMA["oneOf"]+[
+        dict(properties={"action":{"const":action},"payload":payload})
+        for action,payload in ADMIN_PAYLOADS.items()])
 ENV = {"PATH":"/usr/bin:/usr/sbin", "LANG":"C", "LC_ALL":"C",
        "SYSTEMD_PAGER":"cat", "SYSTEMD_COLORS":"0", "SYSTEMD_PAGERSECURE":"1"}
 MAX_CAPTURE = 16384
@@ -101,8 +110,13 @@ def capture(argv, timeout=TIMEOUT, limit=MAX_CAPTURE):
 
 class HostDiagnostics:
     def __init__(self, principal, config):
-        if not principal or not isinstance(config, dict) or set(config) != {"operations","services"}:
+        if not principal or not isinstance(config, dict) or not {"operations","services"} <= set(config) <= {"operations","services","restart_enabled"}:
             raise ValueError("invalid host diagnostics policy")
+        self.restart_enabled = config.get("restart_enabled",False)
+        if type(self.restart_enabled) is not bool:
+            raise ValueError("invalid restart policy")
+        self.schema = ADMIN_SCHEMA if self.restart_enabled else HOST_SCHEMA
+        self.validator = Draft202012Validator(self.schema)
         ops, units = config["operations"], config["services"]
         if (not isinstance(ops,list) or any(not isinstance(x,str) or x not in COMMANDS for x in ops)
                 or len(ops)!=len(set(ops)) or not isinstance(units,list) or len(units)>32
@@ -114,7 +128,7 @@ class HostDiagnostics:
 
     def run(self, principal, request):
         _size(request, 4096)
-        if not VALIDATOR.is_valid(request):
+        if not self.validator.is_valid(request):
             raise ContractError("invalid host request")
         result = dict(version="1.0", request_id=request["request_id"], status="denied",
             revision=None, summary="HOST_DENIED", diagnostics=[], artifacts=[], truncated=False,
@@ -125,7 +139,16 @@ class HostDiagnostics:
         if action == "catalog":
             result.update(status="ok",summary="ok",data={"operations":sorted(self.operations),
                                                         "services":sorted(self.services)})
+            if self.restart_enabled:
+                from . import host_admin
+                try:
+                    result["data"]["restart_services"] = sorted(host_admin.catalog())
+                except (OSError,ValueError):
+                    result["data"]["restart_services"] = []
+                    result["data"]["restart_policy_unavailable"] = True
             return result
+        if action in ADMIN_PAYLOADS:
+            return self.admin(action,request,result)
         if action == "diagnose":
             if not set(payload["operations"]) <= self.operations:
                 return result  # whole-batch preflight
@@ -167,3 +190,32 @@ class HostDiagnostics:
             return result
         finally:
             self.lock.release()
+
+    def admin(self,action,request,result):
+        from . import host_admin
+        payload=request["payload"]
+        try:
+            if action=="restart_status":
+                data=host_admin.status(payload["operation_id"])
+            else:
+                service=payload["service"]
+                operation_id=request["request_id"]
+                if service not in host_admin.catalog():
+                    return result
+                try:
+                    data=host_admin.submit(operation_id,service)
+                except OSError:
+                    data=host_admin.status(operation_id)
+                    if data["state"]=="not_found":
+                        data={"operation_id":operation_id,"state":"unavailable"}
+                if "service" in data and data["service"]!=service:
+                    data={"state":"conflict"}
+            state=data["state"]
+            result.update(status={"running":"accepted","ready":"ok","failed":"failed",
+                "uncertain":"failed","denied":"denied","conflict":"conflict",
+                "not_found":"failed","blocked":"failed","ledger_full":"failed",
+                "unavailable":"failed"}[state], summary="HOST_RESTART_"+state.upper(),data=data,
+                next_action="host/restart_status" if state in {"running","unavailable","uncertain"} else None)
+        except (OSError,ValueError,KeyError,TypeError):
+            result.update(status="failed",summary="HOST_RESTART_UNAVAILABLE",next_action="host/restart_status")
+        return result
