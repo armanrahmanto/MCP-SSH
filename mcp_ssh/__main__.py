@@ -34,6 +34,9 @@ def load_server(path, *, prepare_delegation=False):
         if info.st_uid != 0:
             raise PermissionError("root-owned global command policy required")
         global_policy = GlobalCommandPolicy.from_config(config["global_command_policy"])
+    network_policy = config.get("network_access")
+    if "network_access" in config and (info.st_uid != 0 or not isinstance(network_policy, dict)):
+        raise PermissionError("root-owned network access policy required")
     epoch = config.get("command_approval_epoch")
     if epoch is not None and (info.st_uid != 0 or not isinstance(epoch,str) or not 1 <= len(epoch) <= 128):
         raise PermissionError("owner-controlled approval epoch required")
@@ -83,7 +86,7 @@ def load_server(path, *, prepare_delegation=False):
             check_volume(workspace.root)
         delegated = prepare_service_cgroup(delegated)
     return create_server(principal, workspaces, profiles, config["state_directory"],
-                         delegated, remote_targets=targets or None, command_approval_epoch=epoch, global_command_policy=global_policy, host=host)
+                         delegated, remote_targets=targets or None, command_approval_epoch=epoch, global_command_policy=global_policy, host=host, network_policy=network_policy)
 
 
 def main():

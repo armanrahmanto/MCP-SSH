@@ -3,16 +3,19 @@ from .contracts import SCHEMA, validate_request
 from .response_data import validate_action_response
 
 class Router:
-    def __init__(self,context,execution,changes,git=None,jobs=None,checkpoints=None,artifact_store=None,registry=None,workspace_admin=None,command_approval=None,host=None):
+    def __init__(self,context,execution,changes,git=None,jobs=None,checkpoints=None,artifact_store=None,registry=None,workspace_admin=None,command_approval=None,host=None,network=None):
         self.context,self.execution,self.changes=context,execution,changes
         self.artifact_store,self.registry=artifact_store,registry
         self.workspace_admin=workspace_admin
         self.command_approval=command_approval
         self.host=host
+        self.network=network
         self.optional={"git":git,"job":jobs,"checkpoint":checkpoints}
     def call(self,principal,tool,request):
         if tool == "host" and self.host is not None:
             return self.host.run(principal,request)
+        if tool == "network" and self.network is not None:
+            return self.network.run(principal,request)
         validate_request(tool,request)
         action=request["action"]
         if (tool,action) in (("workspace","inspect"),("inspect","query")):
@@ -130,5 +133,14 @@ def build_mcp(router,principal):
             ('journal_summary {service}; bounded warning metadata only. ' if router.host.journals else '') +
             ('service_restart {service}; restart_status {operation_id} (original restart request_id). Approved non-production only.'
              if router.host.restart_enabled else 'Read-only; restart disabled.')))(host)
+    if getattr(router, "network", None) is not None:
+        schema = router.network.schema
+        async def network(request: Annotated[dict, WithJsonSchema(schema)]) -> dict:
+            import anyio
+            return await anyio.to_thread.run_sync(router.call, principal, "network", request)
+        server.tool(name="network", description=(
+            'Owner-approved public HTTPS GET and WSS handshake only. Workspace required. '
+            'request={version:"1.0",workspace_id,request_id,action,payload}. '
+            'catalog {}; probe {endpoint:"approved-alias"}. No arbitrary URLs, credentials, redirects or sandbox egress.'))(network)
     return server
 

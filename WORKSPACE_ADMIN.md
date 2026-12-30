@@ -131,3 +131,21 @@ Same v1.0 git tool and workspace authorization. Existing request shapes remain v
 | refs | optional kind (branches/tags), prefix, limit (1–20) | Bounded read-only listing with more flag; use narrower prefix if more/oversized output. Not arbitrary full pagination. |
 
 Use fetch while working on a feature to obtain the exact approved base, then create a clean integration branch from that commit for imported external-AI work. The prior dirty feature remains untouched by fetch, but branch switching still waits for a clean worktree. For multiple diverged feature branches use review/import on a new integration branch or GitHub PR; do not force merge or rewrite history. GitHub connector remains the reviewed PR/CI/merge path; configured direct publication still requires prior review, validation and exact remote head. Existing diff review already supports artifact paging up to the bounded 256 KiB; no limit change. Arbitrary remote refs, divergent automatic merges, stash/pop, submodule network updates and multi-commit direct push are deferred for separately reviewed needs. No generic shell/Git mutation allowlist or host changes.
+
+
+## V3 U4-G: opt-in public network probes
+
+Ordinary execute/validate remain offline in the Bubblewrap network namespace. A separate optional `network` MCP tool uses only administrator-defined public endpoints per authorized workspace. It performs HTTPS GET (bounded JSON body, no redirects) or WSS opening handshake (validates the accept header, closes immediately; no subscription or ongoing data stream). It does not give network access to arbitrary project Python, shell or build code. The trusted non-root MCP service launches a fixed isolated-Python stdlib worker with a 12-second total timeout; no proxy environment, authentication headers, arbitrary caller URL, request body, or exchange mutation. DNS results must all be public; the verified IP addresses are used directly for TLS with hostname verification. At most one probe can run per MCP process. Response text is untrusted external data. Configure only public read-only URLs (never credentials, API keys, private endpoints, or write actions); this is a diagnostic path, not a trading transport or a VPN.
+
+After reviewed release and staging, the owner may separately add the following top-level entry to the existing root-owned host JSON configuration (example only; do not replace the whole config):
+
+```json
+"network_access": {
+  "tradingsystem": {
+    "binance_futures_time": "https://fapi.binance.com/fapi/v1/time",
+    "binance_futures_ws": "wss://fstream.binance.com/ws/btcusdt@aggTrade"
+  }
+}
+```
+
+Legacy discovery is unchanged when the section is absent. Review exact aliases and endpoint URLs, preserve the previous config/release, use a quiet window and an independently accessible owner recovery channel. After activation and connector refresh: `network/catalog` payload `{}` for workspace `tradingsystem`, then `network/probe` payload `{"endpoint":"binance_futures_time"}` and `{"endpoint":"binance_futures_ws"}`; envelope includes `version`, `workspace_id`, `request_id`, `action`, `payload` (no revision mutation). Require HTTP 200 with expected JSON and WSS 101 on the actual VPS; verify another authorized but not configured workspace is denied and an unlisted alias is denied. Confirm normal execute remains sandboxed. An HTTP failure reports HTTP status; DNS, TLS, timeout, address-denied and WebSocket handshake errors are distinct. Remove this config section and reconnect to disable the tool; do not alter existing workspace state or replay history. Host service/systemd policy may still deny egress. No live credentials or LIVE testing.
