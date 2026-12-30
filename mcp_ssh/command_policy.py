@@ -4,6 +4,7 @@ import shutil
 from pathlib import PurePosixPath
 
 GROUPS = {
+    "shell": frozenset({"bash", "sh"}),
     "python": frozenset("python python3 pytest".split()),
     "rust": frozenset("cargo rustc rustfmt".split()),
     "javascript": frozenset("node npm npx".split()),
@@ -14,7 +15,7 @@ GROUPS = {
     "security": frozenset({"gitleaks"}),
     "git_read": frozenset({"git"}),
 }
-USER_APPROVABLE = (frozenset().union(*GROUPS.values()) - {"git"}) | frozenset(
+USER_APPROVABLE = (frozenset().union(*GROUPS.values()) - {"git", "bash", "sh"}) | frozenset(
     "awk sed sort uniq cut tr diff cmp jq file stat sha256sum tar gzip unzip zip tee".split())
 
 def available_for_approval(command):
