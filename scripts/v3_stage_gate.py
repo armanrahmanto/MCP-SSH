@@ -46,8 +46,8 @@ def seed_legacy(state,pending):
 
 
 @asynccontextmanager
-async def session(config):
-    params=StdioServerParameters(command=sys.executable,args=["-B","-m","mcp_ssh","--prepare-delegation",str(config)])
+async def session(config,release=None):
+    params=StdioServerParameters(command=sys.executable,args=["-B","-m","mcp_ssh","--prepare-delegation",str(config)],cwd=release)
     async with stdio_client(params) as (read,write):
         async with ClientSession(read,write) as client:
             await client.initialize()
@@ -61,7 +61,21 @@ async def call(client,tool,req):
     return data
 
 
-async def main(base):
+async def completed_job(client,rid,revision):
+    job=await call(client,"job",request("one","start",rid,dict(operation="execute",
+        payload={"steps":[{"argv":["python3","-B","-c","print('job')"]}]}),revision))
+    assert job["status"]=="accepted",job
+    job_id=job["data"]["job_id"]
+    for i in range(150):
+        status=await call(client,"job",request("one","status",f"{rid}-poll-{i}",{"job_id":job_id}))
+        if status["data"]["state"] not in ("queued","running"):
+            break
+        await asyncio.sleep(.1)
+    assert status["data"]["state"]=="succeeded",status
+    return job_id
+
+
+async def main(base,previous_release=None):
     base=base.resolve(strict=True)
     if os.getuid()==0 or base.parent!=Path("/run") or not base.name.startswith("mcp-ssh-v3-gate-"):
         raise PermissionError("isolated test unit required")
@@ -83,23 +97,14 @@ async def main(base):
     pending=execute("one","stage-pending",revisions["one"],"open('must-not-exist','w').close()")
     seed_legacy(base/"state",pending)
     completed=execute("one","stage-completed",revisions["one"],"print('legacy-marker')")
-    async with session(base/"legacy.json") as client:
+    async with session(base/"legacy.json",previous_release) as client:
         assert {t.name for t in (await client.list_tools()).tools}==TOOLS
         previous=await call(client,"execute",completed)
         assert previous["status"]=="ok" and previous["artifacts"],previous
         saved=await call(client,"checkpoint",request("one","save","stage-checkpoint",dict(
             milestone="stage",task="compat",evidence=[],next_action="verify",blockers=[]),revisions["one"]))
         assert saved["status"]=="ok",saved
-        job=await call(client,"job",request("one","start","stage-job",dict(operation="execute",
-            payload={"steps":[{"argv":["python3","-B","-c","print('job')"]}]}),revisions["one"]))
-        assert job["status"]=="accepted",job
-        job_id=job["data"]["job_id"]
-        for i in range(150):
-            job_status=await call(client,"job",request("one","status",f"stage-job-poll-{i}",{"job_id":job_id}))
-            if job_status["data"]["state"] not in ("queued","running"):
-                break
-            await asyncio.sleep(.1)
-        assert job_status["data"]["state"]=="succeeded",job_status
+        job_id=await completed_job(client,"stage-job",revisions["one"])
         denied=await call(client,"execute",execute("two","stage-legacy-denied",revisions["two"],"print('no')"))
         assert denied["status"]=="denied",denied
         print("Legacy eight-tool discovery, execution, job, checkpoint and old policy: PASS",flush=True)
@@ -136,13 +141,31 @@ async def main(base):
             action="service_status",payload={"service":base.name+".service"}))
         assert service["status"]=="ok",service
         print("Opt-in host diagnostics, named service status and independent allowlist: PASS",flush=True)
-    async with session(base/"legacy.json") as client:
+        if previous_release is not None:
+            candidate_job=await completed_job(client,"stage-candidate-job",revisions["one"])
+    async with session(base/"legacy.json",previous_release) as client:
         assert {t.name for t in (await client.list_tools()).tools}==TOOLS
         assert await call(client,"execute",completed)==previous
         assert (await call(client,"execute",pending))["summary"]=="REPLAY_CONFLICT"
         again=await call(client,"execute",execute("two","stage-legacy-denied-again",revisions["two"],"print('no')"))
         assert again["status"]=="denied",again
-        print("Return to legacy configuration on same synthetic ledger: PASS",flush=True)
+        if previous_release is not None:
+            # Exercise actual previous runtime with candidate-created state, not only
+            # replaying a response that might bypass the old execution path.
+            fresh=await call(client,"execute",execute("one","stage-rollback-fresh",revisions["one"],"print('rollback-marker')"))
+            assert fresh["status"]=="ok" and fresh["data"]["steps"][0]["stdout"].strip()=="rollback-marker",fresh
+            artifact=await call(client,"inspect",request("one","artifact","stage-rollback-artifact",{"id":previous["artifacts"][0]["id"]}))
+            assert artifact["status"]=="ok" and "legacy-marker" in artifact["data"]["content"],artifact
+            checkpoint=await call(client,"checkpoint",request("one","load","stage-rollback-checkpoint",{}))
+            assert checkpoint["status"]=="ok",checkpoint
+            oldjob=await call(client,"job",request("one","result","stage-rollback-old-job",{"job_id":job_id}))
+            assert oldjob["status"]=="ok",oldjob
+            candidate=await call(client,"job",request("one","result","stage-rollback-candidate-job",{"job_id":candidate_job}))
+            assert candidate["status"]=="ok",candidate
+            await completed_job(client,"stage-rollback-new-job",revisions["one"])
+            print("Actual previous release reopens migrated ledger, replay/fence, candidate job and fresh execution/job: PASS",flush=True)
+        else:
+            print("Return to legacy configuration on same synthetic ledger: PASS",flush=True)
     with closing(sqlite3.connect(base/"state"/"ledger"/"replay.sqlite3")) as db:
         assert db.execute("SELECT response FROM requests WHERE principal='stage' AND workspace='one' AND id='stage-pending'").fetchone()==(None,)
         assert db.execute("SELECT command FROM command_approvals WHERE scope='synthetic-old-scope'").fetchone()==("python3",)
@@ -152,4 +175,4 @@ async def main(base):
 
 
 if __name__=="__main__":
-    asyncio.run(main(Path(sys.argv[1])))
+    asyncio.run(main(Path(sys.argv[1]),Path(sys.argv[2]).resolve(strict=True) if len(sys.argv)==3 else None))

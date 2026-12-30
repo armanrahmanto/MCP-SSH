@@ -50,3 +50,15 @@ Owner ran reviewed 2ce4d84 preflight against actual current config: seven regist
 Owner actual real runtime and security gates on exact 2ce4d84 both PASS: 4 sandbox tests, inspect/failed-validation rollback/successful patch+evidence, namespace identity, cross-process execution lock, CPU/PID/memory enforcement, descendant cleanup and physical workspace bound. Runtime 3.491s, CPU 2.827s, peak 72.8M, swap 0; security 3.155s, CPU 1.944s, peak 75.1M, swap 0. These are fixture service statistics, not measured v3 production resource savings.
 
 Next owner-only gate: `bash scripts/provision_v3_gate.sh REVIEWED_RELEASE mcpdev /home/mcpdev/.venv/bin/python3`. Creates five dedicated temporary tmpfs mounts (128 MiB each, allocated on demand) and a transient delegated service. Synthetic v2 schema with reserved pending ID and old approval record, actual STDIO legacy and global configuration restart on same synthetic state, old complete response replay, pending fence, artifact/checkpoint/job retrieval, same command in two distinct actual root-owned offline venvs, denied shell, local Git refs, optional host resource and exact transient unit status, then legacy configuration again. Verifies source revision and pending/approval rows preserved. No live state read/write, no real project data or broker installation, no package downloads, no real service restart or external Git. Uses system Python venv without pip; if absent, stop, do not install automatically. Returns to legacy CONFIGURATION on v3 binary, not proof of old binary rollback. Local syntax, compile and synthetic SQLite schema test passed; real script needs owner-run stage evidence, not claimed complete.
+
+## U4-C compatibility acceptance and actual previous-runtime rollback gate
+
+The exact merged 5f832d1 compatibility fixture passed on VPS (7.702s wall, 7.128s CPU, 101.3M memory peak, no swap). All six reported checks passed. No live state changed.
+
+For the remaining rollback evidence, use the same fixture with a fourth argument, a distinct owner-reviewed root-owned previous source directory with the actual V2 package:
+
+```sh
+bash scripts/provision_v3_gate.sh REVIEWED_V3 mcpdev /home/mcpdev/.venv/bin/python3 REVIEWED_V2
+```
+
+Verify the previous source actually corresponds to the active service before treating this as rollback evidence; its historical directory is /opt/mcp-ssh-v2-stage, not a guarantee. Use a known exact release or trusted installed source; do not use a writable development checkout. The first and final sessions run the previous package in its own working directory; the middle runs the reviewed V3 package against the same synthetic state. Verify old receipt replay, unresolved fence, fresh execution, artifact/checkpoint lookup, old and candidate job lookup and a new V2 job. No production state/configuration, service restart, package installation or live rollback; no automatic cutover. The old-source runtime evidence, owner acknowledgement of historical unresolved requests, verified independent recovery access and final quiescence/backup remain required. This optional gate does not repeat the already completed runtime/security wrappers.
