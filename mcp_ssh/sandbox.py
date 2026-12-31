@@ -12,6 +12,7 @@ from .disk_guard import execution_lock, check_volume
 from .resources import CgroupGuard, ResourceUnavailable
 from .postgres import PostgresUnavailable
 from .environment import EnvironmentUnavailable
+from .runtime_network import WRAPPER, RuntimeNetworkUnavailable
 from threading import BoundedSemaphore
 
 _SLOTS = BoundedSemaphore(1)
@@ -20,7 +21,7 @@ class SandboxUnavailable(RuntimeError):
     pass
 
 class BubblewrapBackend:
-    def __init__(self, workspace, *, executable="/usr/bin/bwrap", output_limit=4096, delegated_root=None, artifact_store=None, principal=None, workspace_id=None, secrets=(), lock_directory=None, cache=None, postgres=None, environment=None):
+    def __init__(self, workspace, *, executable="/usr/bin/bwrap", output_limit=4096, delegated_root=None, artifact_store=None, principal=None, workspace_id=None, secrets=(), lock_directory=None, cache=None, postgres=None, environment=None, runtime_network=None):
         self.root = Path(workspace).resolve(strict=True)
         self.executable = Path(executable)
         if not self.root.is_dir() or self.root == Path("/") or not self.executable.is_absolute() or not self.executable.is_file() or not os.access(self.executable, os.X_OK):
@@ -37,6 +38,7 @@ class BubblewrapBackend:
         self.cache = cache
         self.postgres = postgres
         self.environment = environment
+        self.runtime_network = runtime_network
         self.validation_scratch = None
 
     @contextmanager
@@ -52,7 +54,7 @@ class BubblewrapBackend:
             finally:
                 self.validation_scratch = None
 
-    def command(self, argv, cwd):
+    def command(self, argv, cwd, proxy_socket=None):
         target = (self.root / cwd).resolve(strict=True)
         if not target.is_relative_to(self.root) or not target.is_dir():
             raise ValueError("cwd outside workspace")
@@ -74,6 +76,9 @@ class BubblewrapBackend:
             cmd += env_args
         if self.postgres is not None:
             cmd += self.postgres.arguments()
+        if proxy_socket is not None:
+            cmd += self.runtime_network.arguments(proxy_socket)
+            argv = ("/usr/bin/python3", "-I", WRAPPER, "bridge", *argv)
         return cmd + ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
                       "--bind", str(self.root), "/workspace", "--chdir", str(Path("/workspace") / relative),
                       "--", *argv]
@@ -94,7 +99,13 @@ class BubblewrapBackend:
                     check_volume(self.cache)
                 with CgroupGuard(self.delegated_root) as guard:
                     try:
+                        if self.runtime_network is not None and self.runtime_network.applies(argv):
+                            with self.runtime_network.proxy(self.lock_directory, guard.launcher_args) as proxy_socket:
+                                command = self.command(argv, cwd, proxy_socket)
+                                return self._capture(guard.launcher_args(command), timeout_s)
                         command = self.command(argv, cwd)
+                    except RuntimeNetworkUnavailable:
+                        return StepResult("failed", 1, 0, stderr="Runtime network unavailable")
                     except PostgresUnavailable:
                         return StepResult("failed", 1, 0, stderr="PostgreSQL endpoint unavailable")
                     except EnvironmentUnavailable:

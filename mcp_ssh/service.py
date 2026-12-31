@@ -48,7 +48,7 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
     locks = state / "locks"
     ledger = ReplayLedger(state / "ledger", validation_contexts={
         name: workspace.context_identity() for name, workspace in workspaces.items()
-        if workspace.environment is not None})
+        if workspace.environment is not None or workspace.runtime_network is not None})
     backend = BackendFactory(artifact_directory=state / "artifacts",
                              lock_directory=locks, delegated_root=delegated)
     if remote_targets is not None:
