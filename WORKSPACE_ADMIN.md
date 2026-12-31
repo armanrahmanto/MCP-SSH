@@ -143,7 +143,7 @@ After reviewed release and staging, the owner may separately add the following t
 "network_access": {
   "tradingsystem": {
     "binance_futures_time": "https://fapi.binance.com/fapi/v1/time",
-    "binance_futures_ws": "wss://fstream.binance.com/ws/btcusdt@aggTrade"
+    "binance_futures_ws": "wss://fstream.binance.com/market/ws/btcusdt@aggTrade"
   }
 }
 ```
