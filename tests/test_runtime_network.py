@@ -171,7 +171,7 @@ class RuntimeNetworkVpsTests(unittest.TestCase):
                           "assert s.connect_ex(('192.0.2.1',443)) != 0")
                 self.assertEqual(backend(net).run(("python3","-c",direct),".",5).status,"ok")
                 ws = r"""
-import os, ssl, socket, http.client, base64, hashlib
+import os, ssl, socket, http.client, base64, hashlib, json
 from urllib.parse import urlsplit
 p=urlsplit(os.environ['HTTPS_PROXY'])
 c=http.client.HTTPSConnection(p.hostname,p.port,timeout=10,context=ssl.create_default_context())
@@ -179,7 +179,7 @@ c.set_tunnel('fstream.binance.com',443)
 c.connect()
 s=c.sock
 key=base64.b64encode(os.urandom(16)).decode()
-s.sendall(('GET /ws/btcusdt@aggTrade HTTP/1.1\r\nHost: fstream.binance.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: '+key+'\r\nSec-WebSocket-Version: 13\r\n\r\n').encode())
+s.sendall(('GET /market/ws/btcusdt@aggTrade HTTP/1.1\r\nHost: fstream.binance.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: '+key+'\r\nSec-WebSocket-Version: 13\r\n\r\n').encode())
 header=b''
 while not header.endswith(b'\r\n\r\n') and len(header)<8192:
     chunk=s.recv(1)
@@ -188,8 +188,23 @@ while not header.endswith(b'\r\n\r\n') and len(header)<8192:
 assert header.startswith(b'HTTP/1.1 101')
 accept=base64.b64encode(hashlib.sha1((key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest())
 assert accept in header
-first=s.recv(1)
-assert first and first[0]&15 in (1,2)
+# Verify an actual bounded, complete server data frame, not just its opcode.
+def read_exact(size):
+    data=b''
+    while len(data)<size:
+        part=s.recv(size-len(data))
+        assert part, "WebSocket closed before market event"
+        data+=part
+    return data
+first, second=read_exact(2)
+assert first==0x81 and not second&0x80, "Expected unmasked final text frame"
+size=second&0x7f
+assert size!=127, "Unexpected 64-bit market event size"
+if size==126:
+    size=int.from_bytes(read_exact(2),'big')
+assert 0<size<=8192, "Unexpected market event size"
+event=json.loads(read_exact(size))
+assert event.get('e')=='aggTrade' and event.get('s')=='BTCUSDT', event
 c.close()
 """
                 result=backend(net).run(("python3","-c",ws),".",25)
