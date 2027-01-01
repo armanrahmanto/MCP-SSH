@@ -23,10 +23,16 @@ def validate_action_response(tool, action, response):
             raise ContractError("accepted execution requires job id")
         if status == "ok" and (not data.get("steps") or any(s["status"] != "ok" or s["exit_code"] != 0 for s in data["steps"])):
             raise ContractError("successful execution requires successful steps")
-    if tool == "git" and status == "ok" and action not in ("status","sync","refs"):
+    if tool == "git" and status == "ok" and action not in ("status","sync","refs","development_status","finalize"):
         required = {"review": "review_id", "branch": "head", "switch": "head", "commit": "committed", "push": "pushed", "publish": "pushed", "fetch":"ref", "merge":"head", "tag":"tag"}[action]
         if not data.get(required) or (action == "publish" and not data.get("committed")):
             raise ContractError("missing git success evidence")
+    if tool == "git" and action == "finalize" and status == "ok":
+        if response["summary"] == "PUBLICATION_BUNDLE_READY":
+            if not (data.get("bundle_sha256") and data.get("validation",{}).get("valid") and (data.get("bundle") or response["artifacts"])):
+                raise ContractError("missing publication bundle evidence")
+        elif not data.get("committed"):
+            raise ContractError("missing finalization commit evidence")
     if tool == "patch" and status == "ok" and data["rollback"] != "not_needed":
         raise ContractError("successful patch cannot report rollback")
 

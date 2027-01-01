@@ -768,9 +768,7 @@
                   ]
                 }
               },
-              "required": [
-                "profile"
-              ],
+              "required": [],
               "additionalProperties": false
             },
             "expected_revision": {
@@ -1381,6 +1379,121 @@
             "payload"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "workspace_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "request_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "action": {
+              "const": "development_status"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "base_head": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                },
+                "profile": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "version",
+            "workspace_id",
+            "request_id",
+            "action",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "workspace_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "request_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "action": {
+              "const": "finalize"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "review_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                "base_head": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                },
+                "profile": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                "mode": {
+                  "enum": [
+                    "bundle",
+                    "commit",
+                    "publish"
+                  ]
+                },
+                "expected_remote_head": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "expected_revision": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "version",
+            "workspace_id",
+            "request_id",
+            "action",
+            "payload",
+            "expected_revision"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -1492,9 +1605,7 @@
                           ]
                         }
                       },
-                      "required": [
-                        "profile"
-                      ],
+                      "required": [],
                       "additionalProperties": false
                     }
                   },

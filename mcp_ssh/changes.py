@@ -19,7 +19,7 @@ class ChangeService:
         self.registry,self.ledger=registry,ledger
         self.lock_root=Path(lock_root).resolve(strict=True)
         self.backend_factory,self.profiles=backend_factory,profiles
-    def run(self,principal,tool,req):
+    def run(self,principal,tool,req,*,locked=False):
         validate_request(tool,req)
         if tool not in ("patch","validate"):
             raise ContractError("unsupported tool")
@@ -36,7 +36,7 @@ class ChangeService:
                 raise PermissionError("overlapping state")
             lock=self.lock_root/hashlib.sha256(str(root).encode()).hexdigest()
             lock.mkdir(mode=0o700,exist_ok=True)
-            with execution_lock(lock):
+            with nullcontext() if locked else execution_lock(lock):
                 dry=req["action"]=="dry_run"
                 if not dry:
                     previous=self.ledger.reserve(principal,tool,req)
@@ -53,13 +53,17 @@ class ChangeService:
                             self.ledger.finish(principal,tool,req,result)
                         return result
                     profiles=self.profiles.get(req["workspace_id"],{})
-                    payload=req["payload"]
+                    payload=dict(req["payload"])
+                    if tool=="validate" and "profile" not in payload and len(profiles)==1:
+                        payload["profile"]=next(iter(profiles))
                     if not dry and rev!=req["expected_revision"]:
                         finish("conflict","STALE_REVISION",revision=rev)
                     elif tool=="validate" and payload.get("mode","sync")!="sync":
                         finish("failed","ASYNC_UNAVAILABLE",revision=rev)
-                    elif (profile := payload.get("profile",payload.get("validation_profile"))) is not None and profile not in profiles:
-                        finish("failed","UNKNOWN_VALIDATION_PROFILE",revision=rev)
+                    elif (tool=="validate" and "profile" not in payload) or ((profile := payload.get("profile",payload.get("validation_profile"))) is not None and profile not in profiles):
+                        finish("failed","VALIDATION_PROFILE_REQUIRED" if tool=="validate" and "profile" not in payload else "UNKNOWN_VALIDATION_PROFILE",revision=rev)
+                        result["diagnostics"]=[dict(code="AVAILABLE_PROFILES",message="Configured profiles: "+", ".join(sorted(profiles)) if profiles else "No profile configured; ask workspace owner to configure validation",severity="error")]
+                        result["next_action"]="git/development_status"
                     else:
                         try:
                             if tool=="validate":
@@ -102,7 +106,7 @@ class ChangeService:
                     # Unknown side effects: leave reservation pending.
                     return finish("failed","RECONCILIATION_REQUIRED")
                 if not dry:
-                    self.ledger.finish(principal,tool,req,result,patch_validated=patch_validated)
+                    self.ledger.finish(principal,tool,req,result,patch_validated=patch_validated,validation_profile=payload.get("profile",payload.get("validation_profile")))
                 return result
         except PermissionError:
             return finish("denied","DENIED")

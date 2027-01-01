@@ -1,5 +1,6 @@
 """Local Git operations through isolated backend; remote publishing fails closed."""
 import hashlib
+import json
 import re
 import logging
 import sqlite3
@@ -14,7 +15,7 @@ class SyncRejected(RuntimeError):
 
 # A single isolated step: temporary index and object storage disappear after review.
 _REVIEW = r"""
-import hashlib, os, pathlib, shutil, subprocess, sys, tempfile
+import hashlib, json, os, pathlib, shutil, subprocess, sys, tempfile
 git = ["git", "--no-replace-objects", "--no-optional-locks", "-c", "core.hooksPath=/dev/null",
        "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "commit.gpgsign=false"]
 def run(*args, env=None):
@@ -32,12 +33,50 @@ with tempfile.TemporaryDirectory(prefix="mcp-review-", dir="/tmp") as d:
     if sys.argv[2] == "worktree":
         if index.is_file():
             shutil.copyfile(index, root / "index")
+            # Rebuild stat-free index from its staged tree. Copying an index
+            # gives it a newer timestamp and can hide same-size racy edits.
+            tree = run("write-tree", env=env).decode("ascii").strip()
+            (root / "index").unlink()
+            run("read-tree", tree, env=env)
         else:
             run("read-tree", "HEAD", env=env)
         run("add", "-A", "--", ".", env=env)
     else:
         env = None
     limit = int(sys.argv[3])
+    if len(sys.argv) > 4 and sys.argv[4] == "bundle":
+        raw = run("diff", "--cached", "--raw", "-z", "--no-abbrev", "-M", base, "--", env=env)
+        if len(raw) > limit:
+            sys.exit(20)
+        parts = iter(raw.split(b"\x00")[:-1])
+        files = []
+        total = 0
+        for header in parts:
+            old_mode, mode, old_oid, oid, status = header.decode("ascii").lstrip(":").split()
+            path = next(parts).decode("utf-8")
+            old_path = path if status.startswith("R") else None
+            if old_path is not None:
+                path = next(parts).decode("utf-8")
+            if status[0] not in "AMDRT" or any(m not in ("000000","100644","100755") for m in (old_mode,mode)):
+                sys.exit(22)
+            item = dict(path=path, status=status[0], mode=mode, old_mode=old_mode)
+            if old_path is not None:
+                item["old_path"] = old_path
+            if mode != "000000":
+                size = int(run("cat-file", "-s", oid, env=env))
+                total += size
+                if total > limit:
+                    sys.exit(20)
+                body = run("cat-file", "blob", oid, env=env)
+                if b"\x00" in body:
+                    sys.exit(22)
+                item.update(content=body.decode("utf-8"), sha256=hashlib.sha256(body).hexdigest())
+            files.append(item)
+        encoded = json.dumps(files,ensure_ascii=False,separators=(",",":")).encode()
+        if len(encoded)>limit:
+            sys.exit(20)
+        sys.stdout.buffer.write(hashlib.sha256(encoded).hexdigest().encode()+b"\n"+encoded)
+        sys.exit(0)
     with subprocess.Popen(git + ["diff", "--cached", "--no-ext-diff", "--no-textconv",
                                  "--binary", base, "--"], env=env, stdout=subprocess.PIPE) as proc:
         diff = proc.stdout.read(limit + 1)
@@ -131,10 +170,14 @@ class GitAdapter:
     def switch(self,name):
         self.command("switch","--no-guess","--no-overwrite-ignore",name)
     def review_diff(self, base="HEAD", *, staged=False):
-        result=self.backend.run(("python3","-I","-c",_REVIEW,base,"staged" if staged else "worktree",str(MAX_DIFF_BYTES)),".",120)
+        return self._review_capture(base, staged=staged)
+    def publication_files(self, base):
+        return json.loads(self._review_capture(base, bundle=True))
+    def _review_capture(self, base, *, staged=False, bundle=False):
+        result=self.backend.run(("python3","-I","-c",_REVIEW,base,"staged" if staged else "worktree",str(MAX_DIFF_BYTES),*(("bundle",) if bundle else ())),".",120)
         try:
             if result.status!="ok" or result.exit_code!=0 or result.log_error:
-                code={20:"DIFF_TOO_LARGE",21:"DIFF_ENCODING_UNSUPPORTED"}.get(result.exit_code)
+                code={20:"DIFF_TOO_LARGE",21:"DIFF_ENCODING_UNSUPPORTED",22:"BUNDLE_FILE_UNSUPPORTED"}.get(result.exit_code)
                 raise DiffUnavailable(code or ("DIFF_LOG_FAILED" if result.log_error else "DIFF_EXEC_FAILED"))
             raw=result.stdout.encode()
             if result.truncated:
