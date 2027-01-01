@@ -1,5 +1,7 @@
 """Core composition for a trusted, single-principal MCP transport."""
 import os
+import hashlib
+from .replay import canonical
 from pathlib import Path
 
 from .registry import Registry
@@ -47,8 +49,8 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
             raise PermissionError("private state subdirectory required")
     locks = state / "locks"
     ledger = ReplayLedger(state / "ledger", validation_contexts={
-        name: workspace.context_identity() for name, workspace in workspaces.items()
-        if workspace.environment is not None or workspace.runtime_network is not None})
+        name: hashlib.sha256(canonical([workspace.context_identity(), profiles.get(name,{})]).encode()).hexdigest()
+        for name, workspace in workspaces.items()})
     backend = BackendFactory(artifact_directory=state / "artifacts",
                              lock_directory=locks, delegated_root=delegated)
     if remote_targets is not None:
@@ -59,10 +61,10 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
         raise ValueError("Git adapter required")
     if git_adapter_factory is None:
         git_adapter_factory = lambda principal, workspace_id, workspace: GitAdapter(backend(principal, workspace_id, workspace))
-    git = GitService(registry, ledger, locks, git_adapter_factory, validated or ledger.validated)
     approval = CommandApproval(registry, ledger, command_approval_epoch, global_command_policy)
     execution = Dispatcher(registry, ledger, locks, backend, approval)
     changes = ChangeService(registry, ledger, locks, backend, profiles)
+    git = GitService(registry, ledger, locks, git_adapter_factory, validated or ledger.validated, changes=changes)
     jobs = JobService(registry, ledger, locks, state / "jobs", execution, changes)
     checkpoints = CheckpointService(registry, ledger, locks, memory_targets)
     return Router(ContextService(registry, locks, git_adapter_factory), execution, changes, git=git, jobs=jobs, checkpoints=checkpoints,

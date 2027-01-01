@@ -72,7 +72,7 @@ class JobService:
     def _context(self, principal, alias, workspace):
         approval = getattr(self.execution, "command_approval", None)
         policy = approval.scope(principal, alias, workspace) if approval else None
-        return hashlib.sha256(canonical([workspace.context_identity(), policy]).encode()).hexdigest()
+        return hashlib.sha256(canonical([workspace.context_identity(), policy, self.ledger.validation_contexts.get(alias)]).encode()).hexdigest()
 
     def _worker(self, principal, job_id, operation, child, event, expected_context):
         token = CANCEL_EVENT.set(event)

@@ -26,6 +26,7 @@ class ReplayLedger:
             db.execute("CREATE TABLE IF NOT EXISTS command_approvals (scope TEXT, command TEXT, PRIMARY KEY(scope,command))")
             db.execute("CREATE TABLE IF NOT EXISTS validation_evidence (principal TEXT, workspace TEXT, revision TEXT, PRIMARY KEY(principal,workspace,revision))")
             db.execute("CREATE TABLE IF NOT EXISTS validation_context_evidence (principal TEXT, workspace TEXT, revision TEXT, context TEXT, PRIMARY KEY(principal,workspace,revision,context))")
+            db.execute("CREATE TABLE IF NOT EXISTS validation_receipts (principal TEXT, workspace TEXT, revision TEXT, context TEXT, profile TEXT, request_id TEXT, PRIMARY KEY(principal,workspace,revision,context,profile))")
     def connect(self):
         return sqlite3.connect(self.path, timeout=5)
     def reserve(self, principal, tool, request):
@@ -44,7 +45,7 @@ class ReplayLedger:
                 raise ReplayConflict("ledger capacity exhausted; operator required")
             db.execute("INSERT INTO requests VALUES (?,?,?,?,NULL)",(*key,digest))
         return None
-    def finish(self, principal, tool, request, response, *, patch_validated=False):
+    def finish(self, principal, tool, request, response, *, patch_validated=False, validation_profile=None):
         key = (principal,request["workspace_id"],request["request_id"])
         digest = hashlib.sha256(canonical([tool,request]).encode()).hexdigest()
         body = canonical(response)
@@ -66,6 +67,9 @@ class ReplayLedger:
                     db.execute("INSERT OR IGNORE INTO validation_evidence VALUES (?,?,?)", key)
                 else:
                     db.execute("INSERT OR IGNORE INTO validation_context_evidence VALUES (?,?,?,?)", (*key, context))
+                profile = validation_profile or request["payload"].get("profile") or request["payload"].get("validation_profile")
+                if profile:
+                    db.execute("INSERT OR IGNORE INTO validation_receipts VALUES (?,?,?,?,?,?)", (*key, context or "", profile, request["request_id"]))
 
     def validated(self, principal, workspace, revision):
         if not revision:
@@ -78,6 +82,13 @@ class ReplayLedger:
             return db.execute(
                 "SELECT 1 FROM validation_evidence WHERE principal=? AND workspace=? AND revision=?",
                 (principal, workspace, revision)).fetchone() is not None
+
+    def validation_receipts(self, principal, workspace, revision):
+        context = self.validation_contexts.get(workspace) or ""
+        with closing(self.connect()) as db:
+            return [dict(profile=row[0], request_id=row[1]) for row in db.execute(
+                "SELECT profile,request_id FROM validation_receipts WHERE principal=? AND workspace=? AND revision=? AND context=? ORDER BY profile",
+                (principal,workspace,revision,context))]
 
     def approved_commands(self, scope):
         with closing(self.connect()) as db:
