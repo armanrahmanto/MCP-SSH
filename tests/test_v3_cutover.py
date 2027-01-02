@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from contextlib import closing
 from scripts.v3_cutover import (ledger,source_files,copy_runtime,verify_runtime,
-                                swap_runtime,restore_runtime,verify_upgrade_policy)
+                                swap_runtime,restore_runtime,verify_upgrade_policy,reconcile_cutover_jobs)
 
 
 class CutoverTests(unittest.TestCase):
@@ -27,17 +27,37 @@ class CutoverTests(unittest.TestCase):
                 db.executescript("""
                     CREATE TABLE requests (workspace TEXT,id TEXT,response TEXT);
                     CREATE TABLE command_approvals (scope TEXT);
-                    CREATE TABLE jobs (state TEXT);
+                    CREATE TABLE jobs (workspace TEXT,id TEXT,state TEXT);
                     INSERT INTO requests VALUES ('one','old',NULL);
-                    INSERT INTO jobs VALUES ('succeeded');
+                    INSERT INTO jobs VALUES ('one','done','succeeded');
                 """)
             self.assertEqual(ledger(state,{("one","old")}),dict(requests=1,command_approvals=0,jobs=1))
             with self.assertRaises(RuntimeError):
                 ledger(state,set())
             with closing(sqlite3.connect(state/"ledger/replay.sqlite3")) as db, db:
-                db.execute("INSERT INTO jobs VALUES ('running')")
+                db.execute("INSERT INTO jobs VALUES ('one','active','running')")
             with self.assertRaises(RuntimeError):
                 ledger(state,{("one","old")})
+
+    def test_exact_interrupted_recovery_preserves_receipts_and_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp); (state/"ledger").mkdir()
+            with closing(sqlite3.connect(state/"ledger/replay.sqlite3")) as db, db:
+                db.executescript("""CREATE TABLE requests (workspace TEXT,id TEXT,response TEXT);
+                    CREATE TABLE command_approvals (scope TEXT);
+                    CREATE TABLE jobs (id TEXT,principal TEXT,workspace TEXT,state TEXT,result TEXT);
+                    INSERT INTO requests VALUES ('w','job.old',NULL);
+                    INSERT INTO jobs VALUES ('old','p','w','interrupted','previous outcome');""")
+            pending={("w","job.old")}; interrupted={("w","old")}
+            with self.assertRaises(RuntimeError): ledger(state,pending)
+            counts=ledger(state,pending,interrupted)
+            with self.assertRaises(RuntimeError): reconcile_cutover_jobs(state,pending,{("w","wrong")})
+            reconcile_cutover_jobs(state,pending,interrupted)
+            self.assertEqual(ledger(state,pending),counts)
+            with closing(sqlite3.connect(state/"ledger/replay.sqlite3")) as db:
+                self.assertEqual(db.execute("SELECT state,result FROM jobs").fetchone(),("cancelled","previous outcome"))
+                self.assertEqual(db.execute("SELECT response FROM requests").fetchone(),(None,))
+                self.assertEqual(db.execute("SELECT previous_state,source FROM job_reconciliations").fetchone(),("interrupted","owner-cutover"))
 
     def test_source_comparison_ignores_generated_cache_only(self):
         with tempfile.TemporaryDirectory() as tmp:
