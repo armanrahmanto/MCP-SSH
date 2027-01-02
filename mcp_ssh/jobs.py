@@ -20,11 +20,36 @@ MAX_JOBS = 256
 PAGE = 2048
 
 
+def steps_idle(root):
+    """Require an empty trusted delegated step subtree."""
+    if root is None:
+        raise ResourceUnavailable("step subtree unavailable")
+    root = Path(root)
+    if (root/"cgroup.procs").read_text().strip() or any(p.is_dir() for p in root.iterdir()):
+        raise ResourceUnavailable("step cgroups require reconciliation")
+
+
+def reconcile_interrupted(db, principal, workspace, job_id, source):
+    """Caller transaction preserves outcome and pending replay reservation."""
+    if source not in ("cancel", "owner-cutover"):
+        raise ValueError("invalid reconciliation source")
+    db.execute("""CREATE TABLE IF NOT EXISTS job_reconciliations (
+        id TEXT PRIMARY KEY, principal TEXT NOT NULL, workspace TEXT NOT NULL,
+        previous_state TEXT NOT NULL, source TEXT NOT NULL, recorded_at TEXT NOT NULL)""")
+    updated = db.execute("UPDATE jobs SET state='cancelled' WHERE id=? AND principal=? AND workspace=? AND state='interrupted'",
+                         (job_id, principal, workspace))
+    if updated.rowcount != 1:
+        raise ResourceUnavailable("interrupted job changed")
+    db.execute("INSERT INTO job_reconciliations VALUES (?,?,?,?,?,CURRENT_TIMESTAMP)",
+               (job_id, principal, workspace, "interrupted", source))
+
+
 class JobService:
-    def __init__(self, registry, ledger, lock_root, owner_directory, execution, changes):
+    def __init__(self, registry, ledger, lock_root, owner_directory, execution, changes, *, delegated_root=None):
         self.registry, self.ledger = registry, ledger
         self.lock_root = Path(lock_root).resolve(strict=True)
         self.execution, self.changes = execution, changes
+        self.delegated_root = delegated_root
         self.mutex = Lock()
         self.active = None
         self.closed = False
@@ -193,7 +218,7 @@ class JobService:
         return self._envelope(req, status, state.upper(), dict(data, result_json=body[offset:end]),
                               rev, f"{job_id}:{end}" if end < len(body) else None)
 
-    def _cancel(self, req, row):
+    def _cancel(self, principal, workspace, req, row):
         rev, state, _ = row
         job_id = req["payload"]["job_id"]
         if req["expected_revision"] != rev:
@@ -204,6 +229,21 @@ class JobService:
                 return self._envelope(req, "failed", "RECONCILIATION_REQUIRED")
             self.active[1].set()
             return self._envelope(req, "accepted", "CANCEL_REQUESTED", data, rev)
+        if state == "interrupted":
+            if self.active is not None:
+                return self._envelope(req, "failed", "RECONCILIATION_REQUIRED")
+            lock = self.lock_root / hashlib.sha256(str(workspace.root).encode()).hexdigest()
+            lock.mkdir(mode=0o700, exist_ok=True)
+            try:
+                with execution_lock(lock):
+                    steps_idle(self.delegated_root)
+                    with closing(self.ledger.connect()) as db, db:
+                        db.execute("BEGIN IMMEDIATE")
+                        reconcile_interrupted(db, principal, req["workspace_id"], job_id, "cancel")
+            except (ResourceUnavailable, OSError):
+                return self._envelope(req, "failed", "RECONCILIATION_REQUIRED")
+            data["state"] = "cancelled"
+            return self._envelope(req, "ok", "INTERRUPTED_RECONCILED", data, rev)
         return self._envelope(req, "ok", state.upper(), data, rev)
 
     def run(self, principal, tool, req):
@@ -229,7 +269,7 @@ class JobService:
                         return result  # receipt already persisted
                 else:
                     row = self._row(principal, req["workspace_id"], req["payload"]["job_id"])
-                    result = self._cancel(req, row) if row else self._envelope(req, "denied", "DENIED")
+                    result = self._cancel(principal, workspace, req, row) if row else self._envelope(req, "denied", "DENIED")
                 self.ledger.finish(principal, "job", req, result)
                 return result
         except ReplayConflict:

@@ -68,7 +68,7 @@ def compose(workspaces, profiles, state_directory, delegated_root, *, git_adapte
     execution = Dispatcher(registry, ledger, locks, backend, approval)
     changes = ChangeService(registry, ledger, locks, backend, profiles, defaults=defaults)
     git = GitService(registry, ledger, locks, git_adapter_factory, validated or ledger.validated, changes=changes)
-    jobs = JobService(registry, ledger, locks, state / "jobs", execution, changes)
+    jobs = JobService(registry, ledger, locks, state / "jobs", execution, changes, delegated_root=delegated)
     checkpoints = CheckpointService(registry, ledger, locks, memory_targets)
     return Router(ContextService(registry, locks, git_adapter_factory), execution, changes, git=git, jobs=jobs, checkpoints=checkpoints,
                   artifact_store=backend.store, registry=registry, workspace_admin=WorkspaceAdmin(), command_approval=approval, host=host, network=network)

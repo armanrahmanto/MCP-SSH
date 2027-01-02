@@ -49,7 +49,10 @@ class JobsTests(unittest.TestCase):
         changes = ChangeService(registry, self.ledger, locks, lambda *a: Backend(),
                                 {"w": {"unit": [{"argv": ["ls"]}]}})
         self.args = (registry, self.ledger, locks, owner, execution, changes)
-        self.jobs = JobService(*self.args)
+        self.steps = root/"steps"
+        self.steps.mkdir()
+        (self.steps/"cgroup.procs").write_text("")
+        self.jobs = JobService(*self.args, delegated_root=self.steps)
         self.addCleanup(self.cleanup_jobs)
         self.router = Router(None, execution, changes, jobs=self.jobs)
         self.revision = snapshot(self.work)
@@ -100,7 +103,7 @@ class JobsTests(unittest.TestCase):
         self.assertEqual(len(result["data"]["result"]["data"]["steps"]), 2)
         self.assertEqual(len(self.calls), 2)
         self.cleanup_jobs()
-        self.jobs = JobService(*self.args)
+        self.jobs = JobService(*self.args, delegated_root=self.steps)
         self.assertEqual(self.jobs.run("p", "job", self.req("result", payload, "again"))["data"]["state"], "succeeded")
 
     def test_cancel_stops_later_steps(self):
@@ -133,11 +136,28 @@ class JobsTests(unittest.TestCase):
         self.jobs.close()
         with closing(self.ledger.connect()) as db, db:
             db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,NULL)", ("old", "p", "w", self.revision, "running"))
-        self.jobs = JobService(*self.args)
+        self.jobs = JobService(*self.args, delegated_root=self.steps)
         result = self.jobs.run("p", "job", self.req("result", {"job_id": "old"}, "r"))
         self.assertEqual(result["data"]["state"], "interrupted")
         self.assertEqual(result["status"], "failed")
         self.assertEqual(self.calls, [])
+        child = dict(version="1.0", workspace_id="w", request_id="job.old", action="run", expected_revision=self.revision, payload={"steps":[{"argv":["ls"]}]})
+        self.ledger.reserve("p","execute",child)
+        payload={"job_id":"old"}
+        self.assertEqual(self.jobs.run("q","job",self.req("cancel",payload,"denied"))["status"],"denied")
+        self.assertEqual(self.jobs.run("p","job",self.req("cancel",payload,"stale",revision="wrong"))["summary"],"STALE_JOB_REVISION")
+        (self.steps/"orphan").mkdir()
+        self.assertEqual(self.jobs.run("p","job",self.req("cancel",payload,"blocked"))["summary"],"RECONCILIATION_REQUIRED")
+        (self.steps/"orphan").rmdir()
+        req=self.req("cancel",payload,"reconcile")
+        result=self.jobs.run("p","job",req)
+        self.assertEqual(result["summary"],"INTERRUPTED_RECONCILED",result)
+        self.assertEqual(self.jobs.run("p","job",req),result)
+        self.assertEqual(self.jobs.run("p","job",self.req("cancel",payload,"again"))["summary"],"CANCELLED")
+        self.assertEqual(self.calls,[])
+        with closing(self.ledger.connect()) as db:
+            self.assertEqual(db.execute("SELECT response FROM requests WHERE id='job.old'").fetchone(),(None,))
+            self.assertEqual(db.execute("SELECT previous_state,source FROM job_reconciliations WHERE id='old'").fetchone(),("interrupted","cancel"))
 
     def test_failed_job_result_paging(self):
         from mcp_ssh.replay import canonical

@@ -85,16 +85,35 @@ def restore_runtime(live, stage, moved):
         os.rename(stage/("previous-"+name),live/name)
 
 
-def ledger(state, expected):
+def check_ledger(db, expected, interrupted):
+    pending=db.execute("SELECT workspace,id FROM requests WHERE response IS NULL").fetchall()
+    if len(pending)!=len(expected) or set(pending)!=expected:
+        raise RuntimeError("pending receipt set changed; owner review required")
+    if db.execute("SELECT 1 FROM jobs WHERE state IN ('queued','running')").fetchone():
+        raise RuntimeError("active job; do not stop service")
+    actual=db.execute("SELECT workspace,id FROM jobs WHERE state='interrupted'").fetchall()
+    if len(actual)!=len(interrupted) or set(actual)!=interrupted:
+        raise RuntimeError("interrupted job set changed; explicit owner reconciliation required")
+
+
+def ledger(state, expected, interrupted=frozenset()):
     with closing(sqlite3.connect((state/"ledger/replay.sqlite3").resolve().as_uri()+"?mode=ro",uri=True,timeout=3)) as db:
         db.execute("BEGIN")
-        pending=db.execute("SELECT workspace,id FROM requests WHERE response IS NULL").fetchall()
-        if len(pending)!=len(expected) or set(pending)!=expected:
-            raise RuntimeError("pending receipt set changed; owner review required")
-        if db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running','interrupted')").fetchone()[0]:
-            raise RuntimeError("active or unresolved job; do not stop service")
+        check_ledger(db, expected, interrupted)
         return {name:db.execute("SELECT COUNT(*) FROM "+name).fetchone()[0]
                 for name in ("requests","command_approvals","jobs")}
+
+
+def reconcile_cutover_jobs(state, expected, interrupted):
+    """Called as service user, only after verified offline backup."""
+    from mcp_ssh.jobs import reconcile_interrupted
+    with closing(sqlite3.connect(state/"ledger/replay.sqlite3", timeout=3)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        check_ledger(db, expected, interrupted)
+        for workspace, job_id in sorted(interrupted):
+            principal, = db.execute("SELECT principal FROM jobs WHERE workspace=? AND id=?", (workspace,job_id)).fetchone()
+            reconcile_interrupted(db, principal, workspace, job_id, "owner-cutover")
+        check_ledger(db, expected, set())
 
 
 def broker_idle():
@@ -135,6 +154,7 @@ def main():
     parser.add_argument("candidate_sha")
     parser.add_argument("previous_sha")
     parser.add_argument("--retain-pending",nargs=2,action="append",default=[],metavar=("WORKSPACE","ID"))
+    parser.add_argument("--reconcile-interrupted", nargs=2, action="append", default=[], metavar=("WORKSPACE","JOB_ID"), help="explicitly acknowledge unknown outcomes after verified offline backup; preserve pending receipts")
     parser.add_argument("--upgrade-existing-policy", action="store_true", help="owner-approved code-only upgrade preserving the active V3 configuration byte for byte")
     parser.add_argument("--apply",action="store_true",required=True,help="owner confirms quiet maintenance period and independent recovery access")
     args=parser.parse_args()
@@ -163,6 +183,9 @@ def main():
     expected={tuple(x) for x in args.retain_pending}
     if len(expected)!=len(args.retain_pending):
         raise ValueError("duplicate pending receipt")
+    interrupted={tuple(x) for x in args.reconcile_interrupted}
+    if len(interrupted)!=len(args.reconcile_interrupted):
+        raise ValueError("duplicate interrupted job")
     report=inventory(config,uid)
     if set(report["blockers"])-{"UNRESOLVED_OPERATIONS_REVIEW"}:
         raise RuntimeError("preflight blockers: "+str(report["blockers"]))
@@ -172,7 +195,7 @@ def main():
             raise RuntimeError("candidate already installed")
         run("git","-C",str(args.candidate),"merge-base","--is-ancestor",args.previous_sha,args.candidate_sha)
     original_cfg=cfg.read_bytes()
-    ledger(state,expected)
+    ledger(state,expected,interrupted)
     broker_idle()
     steps_idle(Path(config["delegated_root"]))
     trusted_dir(BASE)
@@ -197,14 +220,14 @@ def main():
     started_candidate=False
     try:
         # Recheck immediately before stop. Owner must pause all MCP requests.
-        ledger(state,expected)
+        ledger(state,expected,interrupted)
         broker_idle()
         steps_idle(Path(config["delegated_root"]))
         run("systemctl","stop",UNIT)
         stopped=True
         if show("ActiveState")!="inactive":
             raise RuntimeError("service did not stop cleanly")
-        counts=ledger(state,expected)
+        counts=ledger(state,expected,interrupted)
         broker_idle()
         if cfg.read_bytes()!=original_cfg:
             raise RuntimeError("configuration changed")
@@ -224,12 +247,25 @@ def main():
         restored=backup/"restore-test"
         restored.mkdir(mode=0o700)
         run("tar","--acls","--xattrs","-xpf",str(backup/"state.tar"),"-C",str(restored))
-        if ledger(restored,expected)!=counts:
+        if ledger(restored,expected,interrupted)!=counts:
             raise RuntimeError("state backup verification failed")
         with closing(sqlite3.connect((restored/"ledger/replay.sqlite3").resolve().as_uri()+"?mode=ro",uri=True)) as db:
             if db.execute("PRAGMA integrity_check").fetchall()!=[("ok",)]:
                 raise RuntimeError("backup SQLite integrity failure")
         shutil.rmtree(restored)
+        if interrupted:
+            if show("ActiveState")!="inactive" or show("MainPID")!="0" or show("ControlPID")!="0":
+                raise RuntimeError("service still has processes")
+            delegated=Path(config["delegated_root"])
+            if delegated.exists():
+                steps_idle(delegated)
+            # Use service identity for SQLite writes; keep verified pre-recovery backup.
+            run("runuser","-u",USER,"--",PYTHON,"-B","-c",
+                "import json,sys; from pathlib import Path; from scripts.v3_cutover import reconcile_cutover_jobs; reconcile_cutover_jobs(Path(sys.argv[1]), {tuple(x) for x in json.loads(sys.argv[2])}, {tuple(x) for x in json.loads(sys.argv[3])})",
+                str(state),json.dumps(sorted(expected)),json.dumps(sorted(interrupted)),cwd=args.candidate)
+            if ledger(state,expected)!=counts:
+                raise RuntimeError("reconciliation altered ledger counts")
+            print("Interrupted jobs reconciled; pending receipts retained:",sorted(interrupted),flush=True)
         # Policy and workspace mounts are untouched. Preserve both runtime directories.
         swap_runtime(LIVE,stage,moved)
         install_marker(args.candidate_sha)

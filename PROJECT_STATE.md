@@ -154,3 +154,6 @@ Baseline PR87. Owner default validation profiles, exact-profile evidence reuse, 
 
 ### Tree-based workflow follow-up
 Manifest review, selective diff, exact tree-bound commit/publish and reconciliation implemented. Focused local review and integrated finalization regression pass. Production activation and benchmarking remain owner-controlled.
+
+### Interrupted-job recovery and owner upgrade
+Runtime cancel of an interrupted job requires original job revision, principal/workspace authorization, idle worker, workspace lock and empty delegated step cgroups. Atomically records cancellation and original interrupted state in the existing ledger, preserves prior result and pending child receipt; no rerun or rollback claim. Owner cutover accepts only an explicitly selected complete interrupted-job set, blocks queued/running jobs and changed pending receipts, verifies offline protected backup before reconciliation as the service user, then swaps unchanged-config runtime. The owner must review any unknown side effects; if a cutover fails after reconciliation, inspect state before retrying (do not repeat a completed recovery). Focused job and cutover regression 12/12 passed; production acceptance pending. No benchmark.
