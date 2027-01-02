@@ -54,14 +54,12 @@ class DevelopmentWorkflow:
             data = dict(info,base_head=base,known_remote_base=known_base,validation={"valid":valid,"revision":revision,"profiles":profile_info,"selected_profile":selected,"receipts":receipts},blocker=blocker,publication="direct_or_connector" if info["publish_configured"] else "github_connector",changed_count=count,changed_files=files,more_files=more)
             return reply("ok","ok",data,"git/finalize" if info["dirty"] else None)
         try:
-            diff = git.review_diff(base)
+            manifest=git.manifest(base)
         except DiffUnavailable as exc:
-            return reply("failed", str(exc), next_action="git/review")
-        if redact(diff) != diff:
-            return reply("failed", "DIFF_REDACTED")
-        if snapshot(root) != revision:
-            return reply("conflict", "STALE_REVISION", next_action="git/development_status")
-        review_id = self.workflow.review_id(principal, alias, revision, head, base, diff)
+            return reply("failed",str(exc),next_action="git/review")
+        if snapshot(root)!=revision:
+            return reply("conflict","STALE_REVISION",next_action="git/development_status")
+        review_id=self.workflow.tree_review_id(principal,alias,revision,head,base,manifest)
         blocker = ("UNKNOWN_VALIDATION_PROFILE" if selected is not None and selected not in profiles else None if valid
                    else "VALIDATION_PROFILE_REQUIRED" if selected is None else "VALIDATION_REQUIRED")
         data = dict(info, base_head=base, known_remote_base=known_base, review_id=review_id,
@@ -69,30 +67,34 @@ class DevelopmentWorkflow:
                                 "selected_profile": selected, "receipts": receipts}, blocker=blocker,
                     publication="direct_or_connector" if info["publish_configured"] else "github_connector")
         if action == "development_status":
-            # A bounded file summary, not a source dump. Exact path/mode/content
-            # is in the publication bundle.
-            headers = [line for line in diff.splitlines() if line.startswith("diff --git ")]
-            summary = []
-            for line in headers[:50]:
-                if len(canonical(summary+[line]).encode()) > 4096:
-                    break
-                summary.append(line)
-            data.update(changed_count=len(headers), changed_files=summary,
-                        more_files=len(headers)>len(summary))
-            return reply("ok", "ok", data, "git/finalize" if diff else None)
-        if not diff:
-            return reply("failed", "NO_CHANGES")
+            summary=self.workflow.manifest_summary(manifest)
+            data.update(changed_count=summary["changed_count"],changed_files=[item["status"]+" "+item["path"] for item in summary["files"]],
+                        more_files=summary["more_files"],manifest=summary)
+            return reply("ok","ok",data,"git/finalize" if manifest["files"] else None)
+        if not manifest["files"]:
+            return reply("failed","NO_CHANGES")
         mode = payload.get("mode", "bundle")
         if mode == "publish" and not info["publish_configured"]:
             mode = "bundle"
             data["publication_fallback"] = "DIRECT_PUBLICATION_NOT_AUTHORIZED"
         if mode != "bundle":
             if payload.get("review_id") != review_id:
-                return reply("conflict", "STALE_REVIEW", next_action="git/review")
+                # Compatibility with an explicit legacy full-diff review.
+                try:
+                    diff=git.review_diff(base)
+                except DiffUnavailable as exc:
+                    return reply("failed",str(exc),next_action="git/review")
+                if redact(diff)!=diff or payload.get("review_id")!=self.workflow.review_id(principal,alias,revision,head,base,diff):
+                    return reply("conflict","STALE_REVIEW",next_action="git/review")
+                review_id=payload["review_id"]
+            elif manifest["publication_blocker"]:
+                return reply("denied",manifest["publication_blocker"],next_action="git/review")
             if mode == "publish" and base != payload.get("expected_remote_head"):
                 return reply("denied", "PUBLICATION_BASE_MISMATCH", next_action="git/development_status")
             if not payload.get("message"):
                 return reply("failed", "COMMIT_MESSAGE_REQUIRED")
+        if mode == "bundle" and manifest["publication_blocker"]:
+            return reply("denied",manifest["publication_blocker"],next_action="git/review")
         if blocker == "UNKNOWN_VALIDATION_PROFILE":
             return reply("denied", blocker, data, "git/development_status")
         if required and selected != required:
@@ -123,12 +125,12 @@ class DevelopmentWorkflow:
             files = git.publication_files(base)
         except DiffUnavailable as exc:
             return reply("failed", str(exc), next_action="git/review")
-        if snapshot(root) != revision:
+        if snapshot(root) != revision or git.tree_identity(base)["tree"]!=manifest["tree"]:
             return reply("conflict", "STALE_REVISION", next_action="git/development_status")
         if not files or any(redact(item.get("content","")) != item.get("content","") for item in files):
             return reply("failed", "BUNDLE_REDACTED_OR_EMPTY")
         bundle = dict(parent_commit=base, workspace_revision=revision,
-                      review_id=review_id, validation=data["validation"], files=files)
+                      review_id=review_id, validation=data["validation"], files=files, tree=manifest["tree"],base_tree=manifest["base_tree"])
         encoded = canonical(bundle).encode()
         data["bundle_sha256"] = hashlib.sha256(encoded).hexdigest()
         if not payload.get("artifact_only",False) and len(canonical(dict(data,bundle=bundle)).encode()) <= 24000:

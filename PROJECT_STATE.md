@@ -151,3 +151,6 @@ Actual disposable integrated scenario on VPS workspace: prior formal auto-profil
 
 ## V3 Workflow Efficiency Phase 2 — implementation candidate
 Baseline PR87. Owner default validation profiles, exact-profile evidence reuse, lightweight development status, artifact-only publication option and approved-base reconciliation are implemented in candidate branch. Local full regression: 134 tests, 122 passed, 2 skipped, 9 environment errors (MCP SDK/TLS CA unavailable, same prerequisite gap as Phase1), 1 artifact-handoff failure corrected; subsequent integrated regression 2/2 PASS. Contracts CI pending. Benchmark and production deployment explicitly held pending owner approval.
+
+### Tree-based workflow follow-up
+Manifest review, selective diff, exact tree-bound commit/publish and reconciliation implemented. Focused local review and integrated finalization regression pass. Production activation and benchmarking remain owner-controlled.

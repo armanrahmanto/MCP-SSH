@@ -4,6 +4,8 @@ import sqlite3
 from pathlib import Path
 from uuid import uuid4
 
+REDACTION_PATTERN = r"(?i)(authorization\s*:\s*(?:bearer|basic)\s+|(?:api[_-]?key|password|token|secret)\s*[:=]\s*)[^\s,;]+"
+
 class ArtifactQuota(RuntimeError):
     pass
 
@@ -11,7 +13,7 @@ def redact(text, secrets=()):
     for secret in sorted(set(secrets), key=len, reverse=True):
         if secret:
             text = text.replace(secret, "[REDACTED]")
-    return re.sub(r"(?i)(authorization\s*:\s*(?:bearer|basic)\s+|(?:api[_-]?key|password|token|secret)\s*[:=]\s*)[^\s,;]+", r"\1[REDACTED]", text)
+    return re.sub(REDACTION_PATTERN, r"\1[REDACTED]", text)
 
 class ArtifactStore:
     def __init__(self, directory, *, quota=32*1024*1024, max_log=1024*1024):
