@@ -4,10 +4,21 @@ import unittest
 from pathlib import Path
 from contextlib import closing
 from scripts.v3_cutover import (ledger,source_files,copy_runtime,verify_runtime,
-                                swap_runtime,restore_runtime)
+                                swap_runtime,restore_runtime,verify_upgrade_policy)
 
 
 class CutoverTests(unittest.TestCase):
+    def test_existing_policy_requires_explicit_upgrade(self):
+        for report in ({"existing_global_policy": True,"existing_host_diagnostics": False},
+                       {"existing_global_policy": False,"existing_host_diagnostics": True}):
+            with self.assertRaises(RuntimeError):
+                verify_upgrade_policy(report,False)
+            verify_upgrade_policy(report,True)
+        legacy={"existing_global_policy": False,"existing_host_diagnostics": False}
+        verify_upgrade_policy(legacy,False)
+        with self.assertRaises(RuntimeError):
+            verify_upgrade_policy(legacy,True)
+
     def test_exact_pending_and_no_active_jobs(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)
