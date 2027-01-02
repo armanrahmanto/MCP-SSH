@@ -86,9 +86,16 @@ class ContextService:
                 except FileNotFoundError:
                     notices.append(dict(code="OPTIONAL_RULE_MISSING",message=f"{path} not present (optional)",severity="info"))
                     continue
+                except (OSError, ValueError, ResourceUnavailable):
+                    skipped.append(path)
+                    continue
                 add(path,content,"rules")
         for path in payload.get("paths",[]):
-            content,digest=read_source(root,path)
+            try:
+                content,digest=read_source(root,path)
+            except (OSError, ValueError, ResourceUnavailable):
+                skipped.append(path)
+                continue
             add(path,content,"excerpts",digest)
         if payload.get("queries"):
             for match in query(root,{"text":payload["queries"]},skipped=skipped):

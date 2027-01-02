@@ -60,7 +60,7 @@ class DevelopmentWorkflow:
         if snapshot(root)!=revision:
             return reply("conflict","STALE_REVISION",next_action="git/development_status")
         review_id=self.workflow.tree_review_id(principal,alias,revision,head,base,manifest)
-        blocker = ("UNKNOWN_VALIDATION_PROFILE" if selected is not None and selected not in profiles else None if valid
+        blocker = ("UNKNOWN_VALIDATION_PROFILE" if selected is not None and selected not in profiles else "REQUIRED_VALIDATION_PROFILE" if required and selected != required else None if valid
                    else "VALIDATION_PROFILE_REQUIRED" if selected is None else "VALIDATION_REQUIRED")
         data = dict(info, base_head=base, known_remote_base=known_base, review_id=review_id,
                     validation={"valid": valid, "revision": revision, "profiles": profile_info,
@@ -88,13 +88,13 @@ class DevelopmentWorkflow:
                     return reply("conflict","STALE_REVIEW",next_action="git/review")
                 review_id=payload["review_id"]
             elif manifest["publication_blocker"]:
-                return reply("denied",manifest["publication_blocker"],next_action="git/review")
+                return reply("denied",manifest["publication_blocker"],dict(data,manifest=self.workflow.manifest_summary(manifest)),next_action="git/review")
             if mode == "publish" and base != payload.get("expected_remote_head"):
                 return reply("denied", "PUBLICATION_BASE_MISMATCH", next_action="git/development_status")
             if not payload.get("message"):
                 return reply("failed", "COMMIT_MESSAGE_REQUIRED")
         if mode == "bundle" and manifest["publication_blocker"]:
-            return reply("denied",manifest["publication_blocker"],next_action="git/review")
+            return reply("denied",manifest["publication_blocker"],dict(data,manifest=self.workflow.manifest_summary(manifest)),next_action="git/review")
         if blocker == "UNKNOWN_VALIDATION_PROFILE":
             return reply("denied", blocker, data, "git/development_status")
         if required and selected != required:
@@ -106,7 +106,7 @@ class DevelopmentWorkflow:
             child = dict(version="1.0", workspace_id=alias, request_id=child_id,
                          action="run", expected_revision=revision, payload={"profile": selected})
             result = self.changes.run(principal,"validate",child,locked=True)
-            if result["status"] != "ok" or not self.workflow.validated(principal,alias,revision):
+            if result["status"] != "ok" or not self.workflow.validated(principal,alias,revision) or not any(r["profile"] == selected for r in self.changes.ledger.validation_receipts(principal,alias,revision)):
                 return reply("failed", "VALIDATION_FAILED", dict(data, validation_result=result["summary"]),
                              "git/development_status", artifacts=result["artifacts"])
             if snapshot(root) != revision:

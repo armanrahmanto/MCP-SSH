@@ -96,7 +96,7 @@ class Dispatcher:
             rows=[]
             truncated=False
             for i,s in enumerate(steps):
-                out,err=(v.encode("utf-8")[:100].decode("utf-8","ignore") for v in (s.stdout,s.stderr))
+                out,err=(v.encode("utf-8")[:512].decode("utf-8","ignore") for v in (s.stdout,s.stderr))
                 cut=s.truncated or out!=s.stdout or err!=s.stderr
                 truncated |= cut
                 rows.append(dict(index=i,status=s.status,exit_code=s.exit_code,duration_ms=s.duration_ms,stdout=out,stderr=err,truncated=cut))

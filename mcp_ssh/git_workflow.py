@@ -19,7 +19,8 @@ class GitWorkflow:
     @staticmethod
     def manifest_summary(manifest):
         files=[]
-        for item in manifest["files"][:50]:
+        ordered = sorted(manifest["files"], key=lambda item: not item.get("redaction_required", False))
+        for item in ordered[:50]:
             if len(json.dumps(files+[item],ensure_ascii=False).encode())>8000:
                 break
             files.append(item)
@@ -76,7 +77,11 @@ class GitWorkflow:
                 raise RuntimeError("fetch not verified")
             if not git.ancestor(head,target):
                 return response("conflict","NON_FAST_FORWARD")
-            if info["dirty"]:
+            # Fetch must not change the local branch or working tree state.
+            current = git.status()
+            if current["branch"] != info["branch"] or current["dirty"] != info["dirty"]:
+                return response("conflict","WORKSPACE_CHANGED_DURING_FETCH")
+            if current["dirty"]:
                 if not git.reconcile_identical(target):
                     return response("conflict","LOCAL_CHANGES_NOT_IDENTICAL")
             elif head!=target:
@@ -194,7 +199,9 @@ class GitWorkflow:
                 return response("failed","MANIFEST_UNAVAILABLE")
             if tree_review and action!="review":
                 if manifest["publication_blocker"]:
-                    return response("denied",manifest["publication_blocker"])
+                    return response("denied",manifest["publication_blocker"],
+                                    manifest=self.manifest_summary(manifest),
+                                    validated=self.validated(principal,workspace,revision))
                 diff=None
             elif want_manifest and not payload.get("paths"):
                 diff=""

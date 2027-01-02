@@ -330,6 +330,57 @@ def sync(config, key):
         run("systemctl", "start", SERVICE)
 
 
+def manage_validation_profile(config, args):
+    _, _, _, drop = registered(config, args.id)
+    profiles = config.setdefault("profiles", {}).setdefault(args.id, {})
+    defaults = config.setdefault("default_validation_profiles", {})
+    if args.operation == "list":
+        print(json.dumps({"profiles": sorted(profiles), "default": defaults.get(args.id)}))
+        return
+    name = args.name
+    if not name or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+        fail("Invalid validation profile name")
+    if args.operation == "set":
+        if not args.steps_json:
+            fail("Missing --steps-json")
+        steps = json.loads(args.steps_json)
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
+            fail("Invalid validation steps")
+        for step in steps:
+            if not isinstance(step, dict) or set(step) - {"argv", "cwd", "timeout_s"}:
+                fail("Invalid validation step")
+            argv = step.get("argv")
+            if not isinstance(argv, list) or not 1 <= len(argv) <= 128 or any(not isinstance(v, str) or not v or "\x00" in v for v in argv):
+                fail("Invalid validation argv")
+            if not re.fullmatch(r"[a-z][a-z0-9+_-]*", argv[0]):
+                fail("Invalid validation command")
+            cwd = step.get("cwd", ".")
+            if not isinstance(cwd, str) or not cwd or Path(cwd).is_absolute() or ".." in Path(cwd).parts or "\\" in cwd:
+                fail("Invalid validation cwd")
+            timeout = step.get("timeout_s", 60)
+            if type(timeout) is not int or not 1 <= timeout <= 300:
+                fail("Invalid validation timeout")
+        from mcp_ssh.command_policy import CommandPolicy, GlobalCommandPolicy
+        item = config["workspaces"][args.id]
+        policy = CommandPolicy(frozenset(item.get("groups", [])), frozenset(item.get("executables", [])))
+        if "global_command_policy" in config:
+            policy = GlobalCommandPolicy.from_config(config["global_command_policy"]).for_workspace(policy)
+        for step in steps:
+            policy.check(step["argv"])
+        profiles[name] = steps
+    elif name not in profiles:
+        fail("Unknown validation profile")
+    elif args.operation == "default":
+        defaults[args.id] = name
+    else:
+        if defaults.get(args.id) == name:
+            fail("Cannot remove default validation profile")
+        del profiles[name]
+    if drop.is_symlink() or not drop.is_file():
+        fail("Missing or unsafe workspace service configuration")
+    activate(config, drop, drop.read_text())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -351,6 +402,11 @@ def main():
     enable.add_argument("id")
     enable.add_argument("repo",metavar="OWNER/REPO")
     enable.add_argument("branch")
+    profile = sub.add_parser("validation-profile")
+    profile.add_argument("id")
+    profile.add_argument("operation", choices=("list", "set", "default", "remove"))
+    profile.add_argument("name", nargs="?")
+    profile.add_argument("--steps-json")
     args = parser.parse_args()
     if os.geteuid() != 0:
         fail("Run workspace as root")
@@ -393,6 +449,8 @@ def main():
                 target=config.get("remote_targets",{}).get(args.id,{})
                 if target.get("branch") != args.branch or target.get("allow_push",True):
                     fail("Workspace registered but pull-only Git access not verified; retry after authentication")
+            elif args.action == "validation-profile":
+                manage_validation_profile(config, args)
             elif args.action == "enable-git":
                 enable_git(config,args.id,args.repo,args.branch)
             else:
