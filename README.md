@@ -197,3 +197,19 @@ Remaining deployment verification includes actual reboot recovery, provisioning 
 - [Companion MCP Memory Server](https://github.com/armanrahmanto/MCP-Memory-Server)
 
 MCP-SSH is built around a practical principle: give AI enough capability to complete real software engineering work, while keeping execution, authorization and evidence under the owner's control.
+
+### Workflow Efficiency Phase 2
+Use local Git status/development_status as the working-state authority; do not
+fetch GitHub during routine development. Pass detail=true only for review.
+An explicit trusted host JSON mapping `default_validation_profiles` maps each
+workspace to an existing configured profile under `profiles`. When configured,
+that profile is required for publication; omitted/auto selects it. With no
+default, only a unique configured profile is selected automatically. Formal
+validation reuses exact revision/context/profile evidence; force=true requests
+a fresh run. Existing exact review and publication gates still apply.
+Use finalize with artifact_only=true for an artifact handoff, and reconcile
+with the verified integration target SHA after GitHub publication. Reconcile
+requires an approved remote fetch, fast-forward ancestry and a clean or
+exactly matching unstaged tree; it refuses distinct or staged local changes.
+Job status includes a compact terminal outcome; use result for details.
+No production deployment or benchmark is authorized by this documentation.

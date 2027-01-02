@@ -12,11 +12,12 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False)
 
 class ReplayLedger:
-    def __init__(self, directory, *, max_requests=4096, validation_contexts=None):
+    def __init__(self, directory, *, max_requests=4096, validation_contexts=None, required_profiles=None):
         if type(max_requests) is not int or not 1 <= max_requests <= 4096:
             raise ValueError("invalid ledger capacity")
         self.max_requests = max_requests
         self.validation_contexts = dict(validation_contexts or {})
+        self.required_profiles = dict(required_profiles or {})
         root = Path(directory).resolve(strict=True)
         if not root.is_dir() or root.stat().st_mode & 0o077:
             raise PermissionError("private ledger directory required")
@@ -74,6 +75,9 @@ class ReplayLedger:
     def validated(self, principal, workspace, revision):
         if not revision:
             return False
+        required = self.required_profiles.get(workspace)
+        if required is not None:
+            return any(r["profile"] == required for r in self.validation_receipts(principal,workspace,revision))
         with closing(self.connect()) as db:
             context = self.validation_contexts.get(workspace)
             if context is not None:

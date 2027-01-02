@@ -21,12 +21,14 @@ def validate_action_response(tool, action, response):
     if tool in ("execute", "validate") and action == "run":
         if status == "accepted" and not data.get("job_id"):
             raise ContractError("accepted execution requires job id")
-        if status == "ok" and (not data.get("steps") or any(s["status"] != "ok" or s["exit_code"] != 0 for s in data["steps"])):
+        if status == "ok" and not (tool == "validate" and data.get("reused") is True and data.get("receipt") and response["summary"] == "VALIDATION_REUSED") and (not data.get("steps") or any(s["status"] != "ok" or s["exit_code"] != 0 for s in data["steps"])):
             raise ContractError("successful execution requires successful steps")
-    if tool == "git" and status == "ok" and action not in ("status","sync","refs","development_status","finalize"):
+    if tool == "git" and status == "ok" and action not in ("status","sync","refs","development_status","finalize","reconcile"):
         required = {"review": "review_id", "branch": "head", "switch": "head", "commit": "committed", "push": "pushed", "publish": "pushed", "fetch":"ref", "merge":"head", "tag":"tag"}[action]
         if not data.get(required) or (action == "publish" and not data.get("committed")):
             raise ContractError("missing git success evidence")
+    if tool == "git" and action == "reconcile" and status == "ok" and not data.get("head"):
+        raise ContractError("missing reconciled head")
     if tool == "git" and action == "finalize" and status == "ok":
         if response["summary"] == "PUBLICATION_BUNDLE_READY":
             if not (data.get("bundle_sha256") and data.get("validation",{}).get("valid") and (data.get("bundle") or response["artifacts"])):

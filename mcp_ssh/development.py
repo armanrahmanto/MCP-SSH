@@ -23,17 +23,18 @@ class DevelopmentWorkflow:
         if self.changes is None:
             return reply("failed", "FEATURE_UNAVAILABLE")
         profiles = self.changes.profiles.get(alias, {})
-        selected = payload.get("profile")
-        if selected is None and len(profiles) == 1:
-            selected = next(iter(profiles))
+        selected = self.changes.resolve_profile(alias,payload.get("profile"))
+        required = self.changes.defaults.get(alias)
         receipts = self.changes.ledger.validation_receipts(principal,alias,revision)
         valid = self.workflow.validated(principal, alias, revision)
-        if payload.get("profile") is not None:
+        if selected is not None:
             valid = valid and any(r["profile"] == selected for r in receipts)
         profile_info = [{"name": name, "steps": len(steps),
                          "commands": [step["argv"][0] for step in steps]}
                         for name, steps in sorted(profiles.items())]
-        info = git.status()
+        compact = action == "development_status" and not payload.get("detail",False)
+        summary = git.status_summary() if compact else None
+        info = {k:summary[k] for k in ("head","branch","dirty","sync_configured","publish_configured")} if compact else git.status()
         head = info["head"]
         known_base = None
         try:
@@ -43,6 +44,15 @@ class DevelopmentWorkflow:
         base = payload.get("base_head", head)
         if base != head and not git.ancestor(base, head):
             return reply("conflict", "BASE_NOT_ANCESTOR", next_action="git/fetch")
+        if compact and base == head:
+            count,files,more = summary["changed_count"],summary["changed_files"],summary["more_files"]
+            if any(redact(line)!=line for line in files):
+                return reply("failed","STATUS_REDACTED")
+            if snapshot(root)!=revision:
+                return reply("conflict","STALE_REVISION")
+            blocker = ("UNKNOWN_VALIDATION_PROFILE" if selected is not None and selected not in profiles else "REQUIRED_VALIDATION_PROFILE" if required and selected!=required else None if valid else "VALIDATION_PROFILE_REQUIRED" if selected is None else "VALIDATION_REQUIRED")
+            data = dict(info,base_head=base,known_remote_base=known_base,validation={"valid":valid,"revision":revision,"profiles":profile_info,"selected_profile":selected,"receipts":receipts},blocker=blocker,publication="direct_or_connector" if info["publish_configured"] else "github_connector",changed_count=count,changed_files=files,more_files=more)
+            return reply("ok","ok",data,"git/finalize" if info["dirty"] else None)
         try:
             diff = git.review_diff(base)
         except DiffUnavailable as exc:
@@ -85,6 +95,8 @@ class DevelopmentWorkflow:
                 return reply("failed", "COMMIT_MESSAGE_REQUIRED")
         if blocker == "UNKNOWN_VALIDATION_PROFILE":
             return reply("denied", blocker, data, "git/development_status")
+        if required and selected != required:
+            return reply("denied","REQUIRED_VALIDATION_PROFILE",data,"git/development_status")
         if not valid:
             if blocker != "VALIDATION_REQUIRED":
                 return reply("denied", blocker, data, "git/development_status")
@@ -119,7 +131,7 @@ class DevelopmentWorkflow:
                       review_id=review_id, validation=data["validation"], files=files)
         encoded = canonical(bundle).encode()
         data["bundle_sha256"] = hashlib.sha256(encoded).hexdigest()
-        if len(canonical(dict(data,bundle=bundle)).encode()) <= 24000:
+        if not payload.get("artifact_only",False) and len(canonical(dict(data,bundle=bundle)).encode()) <= 24000:
             data["bundle"] = bundle
             return reply("ok", "PUBLICATION_BUNDLE_READY", data, "github_connector")
         try:
@@ -129,4 +141,4 @@ class DevelopmentWorkflow:
         except ArtifactQuota:
             return reply("failed", "BUNDLE_ARTIFACT_QUOTA")
         return reply("ok", "PUBLICATION_BUNDLE_READY", data, "inspect/artifact",
-                     artifacts=[artifact], truncated=True)
+                     artifacts=[{k:artifact[k] for k in ("id","kind","size_bytes")}], truncated=True)

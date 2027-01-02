@@ -48,6 +48,29 @@ class GitWorkflow:
             if git.head()!=head or git.command("rev-parse","--verify",ref).strip()!=payload["expected_remote_head"]:
                 raise RuntimeError("fetch not verified")
             return response("ok","ok",head=head,remote_head=payload["expected_remote_head"],ref=ref)
+        if action == "reconcile":
+            target=payload["target_head"]
+            info=git.status()
+            if not info["branch"]:
+                return response("conflict","BRANCH_REQUIRED")
+            if getattr(git,"fetcher",None) is None:
+                return response("denied","REMOTE_NOT_CONFIGURED")
+            try:
+                ref=git.fetch(target)
+            except SyncRejected as exc:
+                return response("conflict",str(exc))
+            if git.command("rev-parse","--verify",ref).strip()!=target or git.head()!=head:
+                raise RuntimeError("fetch not verified")
+            if not git.ancestor(head,target):
+                return response("conflict","NON_FAST_FORWARD")
+            if info["dirty"]:
+                if not git.reconcile_identical(target):
+                    return response("conflict","LOCAL_CHANGES_NOT_IDENTICAL")
+            elif head!=target:
+                git.merge_ff(target)
+            if git.head()!=target or git.status()["dirty"]:
+                raise RuntimeError("reconciliation not verified")
+            return response("ok","ok",head=target,fast_forward=head!=target)
         if action in ("merge","tag"):
             target=payload["target_head"]
             if not git.commit_exists(target):

@@ -92,7 +92,7 @@ def load_server(path, *, prepare_delegation=False):
             check_volume(workspace.root)
         delegated = prepare_service_cgroup(delegated)
     return create_server(principal, workspaces, profiles, config["state_directory"],
-                         delegated, remote_targets=targets or None, command_approval_epoch=epoch, global_command_policy=global_policy, host=host, network_policy=network_policy)
+                         delegated, remote_targets=targets or None, command_approval_epoch=epoch, global_command_policy=global_policy, host=host, network_policy=network_policy, default_validation_profiles=config.get("default_validation_profiles", {}))
 
 
 def main():

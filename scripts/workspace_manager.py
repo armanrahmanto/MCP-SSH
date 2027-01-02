@@ -401,6 +401,7 @@ def main():
                 root, _, _, drop = registered(config, args.id)
                 del config["workspaces"][args.id]
                 config.get("profiles", {}).pop(args.id, None)
+                config.get("default_validation_profiles", {}).pop(args.id, None)
                 config.get("remote_targets", {}).pop(args.id, None)
                 activate(config, drop, None)
                 print(f"Access removed: {args.id}. Data and volume retained at {root}")

@@ -474,6 +474,25 @@
             "skipped"
           ],
           "additionalProperties": false
+        },
+        "reused": {
+          "type": "boolean"
+        },
+        "receipt": {
+          "type": "object",
+          "properties": {
+            "profile": {
+              "type": "string"
+            },
+            "request_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "profile",
+            "request_id"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [],
@@ -1434,6 +1453,23 @@
       },
       "required": [],
       "additionalProperties": false
+    },
+    "reconcile": {
+      "type": "object",
+      "properties": {
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+        },
+        "fast_forward": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "head",
+        "fast_forward"
+      ],
+      "additionalProperties": false
     }
   },
   "job": {
@@ -1489,6 +1525,38 @@
             "string",
             "null"
           ]
+        },
+        "outcome": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reused": {
+              "type": "boolean"
+            },
+            "artifacts": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "status",
+            "summary",
+            "revision",
+            "reused",
+            "artifacts"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

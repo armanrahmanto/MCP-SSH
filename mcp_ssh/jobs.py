@@ -161,6 +161,12 @@ class JobService:
         if req["action"] == "status":
             if cursor:
                 return self._envelope(req, "failed", "INVALID_CURSOR")
+            if body is not None and state not in ACTIVE:
+                original=json.loads(body)
+                data["outcome"]={k:original[k] for k in ("status","summary","revision") }
+                data["outcome"]["reused"]=bool(original["data"].get("reused"))
+                data["outcome"]["artifacts"]=len(original["artifacts"])
+                rev=original.get("revision")
             return self._envelope(req, "ok", state.upper(), data, rev)
         if state in ACTIVE:
             return self._envelope(req, "accepted", state.upper(), data, rev)

@@ -15,10 +15,16 @@ from .command_policy import PolicyDenied
 from .sandbox import SandboxUnavailable
 
 class ChangeService:
-    def __init__(self,registry,ledger,lock_root,backend_factory,profiles):
+    def __init__(self,registry,ledger,lock_root,backend_factory,profiles,*,defaults=None):
         self.registry,self.ledger=registry,ledger
         self.lock_root=Path(lock_root).resolve(strict=True)
         self.backend_factory,self.profiles=backend_factory,profiles
+        self.defaults=dict(defaults or {})
+    def resolve_profile(self,alias,requested=None):
+        profiles=self.profiles.get(alias,{})
+        if requested is not None and (requested != "auto" or requested in profiles):
+            return requested
+        return self.defaults.get(alias) or (next(iter(profiles)) if len(profiles)==1 else None)
     def run(self,principal,tool,req,*,locked=False):
         validate_request(tool,req)
         if tool not in ("patch","validate"):
@@ -54,8 +60,12 @@ class ChangeService:
                         return result
                     profiles=self.profiles.get(req["workspace_id"],{})
                     payload=dict(req["payload"])
-                    if tool=="validate" and "profile" not in payload and len(profiles)==1:
-                        payload["profile"]=next(iter(profiles))
+                    if tool=="validate":
+                        selected=self.resolve_profile(req["workspace_id"],payload.get("profile"))
+                        if selected is not None:
+                            payload["profile"]=selected
+                        else:
+                            payload.pop("profile",None)
                     if not dry and rev!=req["expected_revision"]:
                         finish("conflict","STALE_REVISION",revision=rev)
                     elif tool=="validate" and payload.get("mode","sync")!="sync":
@@ -69,6 +79,12 @@ class ChangeService:
                             if tool=="validate":
                                 for step in profiles[payload["profile"]]:
                                     workspace.policy.check(step["argv"])
+                            if tool=="validate" and not payload.get("force",False):
+                                receipt=next((r for r in self.ledger.validation_receipts(principal,req["workspace_id"],rev) if r["profile"]==payload["profile"]),None)
+                                if receipt and snapshot(root)==rev:
+                                    finish("ok","VALIDATION_REUSED",{"reused":True,"receipt":receipt},rev)
+                                    self.ledger.finish(principal,tool,req,result,validation_profile=payload["profile"])
+                                    return result
                             backend=None if dry else self.backend_factory(principal,req["workspace_id"],workspace)
                         except (PolicyDenied,ResourceUnavailable,SandboxUnavailable,OSError) as exc:
                             finish("denied" if isinstance(exc,PolicyDenied) else "failed",
