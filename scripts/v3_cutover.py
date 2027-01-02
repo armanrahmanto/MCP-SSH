@@ -120,6 +120,14 @@ def install_marker(sha):
     os.replace(temp,LIVE/"REVISION")
 
 
+def verify_upgrade_policy(report, upgrade):
+    active = report["existing_global_policy"] or report["existing_host_diagnostics"]
+    if active and not upgrade:
+        raise RuntimeError("existing policy requires explicit owner upgrade mode")
+    if upgrade and not active:
+        raise RuntimeError("upgrade mode requires an existing V3 policy")
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate",type=Path)
@@ -127,6 +135,7 @@ def main():
     parser.add_argument("candidate_sha")
     parser.add_argument("previous_sha")
     parser.add_argument("--retain-pending",nargs=2,action="append",default=[],metavar=("WORKSPACE","ID"))
+    parser.add_argument("--upgrade-existing-policy", action="store_true", help="owner-approved code-only upgrade preserving the active V3 configuration byte for byte")
     parser.add_argument("--apply",action="store_true",required=True,help="owner confirms quiet maintenance period and independent recovery access")
     args=parser.parse_args()
     if os.geteuid()!=0 or not all(re.fullmatch(r"[0-9a-f]{40}",s) for s in (args.candidate_sha,args.previous_sha)):
@@ -157,8 +166,11 @@ def main():
     report=inventory(config,uid)
     if set(report["blockers"])-{"UNRESOLVED_OPERATIONS_REVIEW"}:
         raise RuntimeError("preflight blockers: "+str(report["blockers"]))
-    if report["existing_global_policy"] or report["existing_host_diagnostics"]:
-        raise RuntimeError("first cutover must use existing legacy config")
+    verify_upgrade_policy(report, args.upgrade_existing_policy)
+    if args.upgrade_existing_policy:
+        if args.candidate_sha == args.previous_sha:
+            raise RuntimeError("candidate already installed")
+        run("git","-C",str(args.candidate),"merge-base","--is-ancestor",args.previous_sha,args.candidate_sha)
     original_cfg=cfg.read_bytes()
     ledger(state,expected)
     broker_idle()
