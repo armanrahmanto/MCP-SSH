@@ -766,6 +766,9 @@
                     "sync",
                     "async"
                   ]
+                },
+                "force": {
+                  "type": "boolean"
                 }
               },
               "required": [],
@@ -1410,6 +1413,9 @@
                   "type": "string",
                   "minLength": 1,
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                "detail": {
+                  "type": "boolean"
                 }
               },
               "required": [],
@@ -1475,9 +1481,59 @@
                 "expected_remote_head": {
                   "type": "string",
                   "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                },
+                "artifact_only": {
+                  "type": "boolean"
                 }
               },
               "required": [],
+              "additionalProperties": false
+            },
+            "expected_revision": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "version",
+            "workspace_id",
+            "request_id",
+            "action",
+            "payload",
+            "expected_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "workspace_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "request_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "action": {
+              "const": "reconcile"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "target_head": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                }
+              },
+              "required": [
+                "target_head"
+              ],
               "additionalProperties": false
             },
             "expected_revision": {
@@ -1603,6 +1659,9 @@
                             "sync",
                             "async"
                           ]
+                        },
+                        "force": {
+                          "type": "boolean"
                         }
                       },
                       "required": [],

@@ -92,6 +92,23 @@ with tempfile.TemporaryDirectory(prefix="mcp-review-", dir="/tmp") as d:
     sys.stdout.buffer.write(hashlib.sha256(diff).hexdigest().encode() + b"\n" + diff)
 """
 
+_STATUS = r"""
+import json, subprocess
+git = ["git","--no-replace-objects","--no-optional-locks","-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","commit.gpgsign=false"]
+def run(*args): return subprocess.check_output(git+list(args))
+head=run("rev-parse","HEAD").decode("ascii").strip()
+branch=run("rev-parse","--abbrev-ref","HEAD").decode("utf-8").strip()
+records=run("status","--porcelain","-z","--no-renames","--untracked-files=all").split(b"\x00")[:-1]
+paths=[]
+for record in records[:50]:
+    line=record.decode("utf-8","replace")
+    if len(json.dumps(paths+[line],ensure_ascii=True).encode())>2000:
+        break
+    paths.append(line)
+print(json.dumps(dict(head=head,branch=None if branch=="HEAD" else branch,
+    dirty=bool(records),changed_count=len(records),changed_files=paths,more_files=len(records)>len(paths)),ensure_ascii=True))
+"""
+
 class GitAdapter:
     def __init__(self,backend,remote_reader=None,publisher=None):
         self.backend=backend
@@ -122,11 +139,27 @@ class GitAdapter:
         if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}",head):
             raise RuntimeError("invalid HEAD")
         return head
+    def status_summary(self):
+        result=self.backend.run(("python3","-I","-c",_STATUS),".",120)
+        try:
+            if result.status!="ok" or result.exit_code!=0 or result.truncated or result.log_error:
+                raise RuntimeError("Git status unavailable")
+            data=json.loads(result.stdout)
+            if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}",data["head"]):
+                raise RuntimeError("invalid HEAD")
+            data.update(sync_configured=self.synchronizer is not None,publish_configured=self.publisher is not None)
+            return data
+        finally:
+            self._discard_capture(result)
     def status(self):
-        branch=self.command("rev-parse","--abbrev-ref","HEAD").strip()
-        return dict(head=self.head(),branch=None if branch=="HEAD" else branch,
-                    dirty=bool(self.command("status","--porcelain","--untracked-files=normal").strip()),
-                    sync_configured=self.synchronizer is not None,publish_configured=self.publisher is not None)
+        data=self.status_summary()
+        return {k:data[k] for k in ("head","branch","dirty","sync_configured","publish_configured")}
+    def reconcile_identical(self, target):
+        # Only the index/ref advance; the working tree is never rewritten.
+        if self.review_diff("HEAD",staged=True) or self.review_diff(target):
+            return False
+        self.command("reset","--mixed","--no-refresh",target)
+        return True
     def sync(self,expected_remote):
         if self.synchronizer is None:
             raise RuntimeError("trusted sync unavailable")
