@@ -217,7 +217,7 @@ class TrustedRemote:
                 raise RuntimeError("fetch ref mismatch")
             return ref
 
-    def push(self, *, expected_remote, expected_head, expected_diff):
+    def push(self, *, expected_remote, expected_head, expected_diff=None, expected_tree=None):
         if not self.target.allow_push:
             raise PermissionError("publication not authorized")
         if not OID.fullmatch(expected_remote) or not OID.fullmatch(expected_head):
@@ -236,10 +236,16 @@ class TrustedRemote:
             # Only one reviewed commit, with no hidden intermediate history.
             if self._git(root, "rev-list", "--parents", "-n", "1", expected_head) != f"{expected_head} {expected_remote}":
                 raise RuntimeError("publication requires one fast-forward commit")
-            actual = self._git(root, "diff", "--no-ext-diff", "--no-textconv", "--binary",
-                               expected_remote, expected_head, "--")
-            if actual != expected_diff.rstrip("\n"):
-                raise RuntimeError("reviewed diff does not match exported commit")
+            if expected_tree is not None:
+                if not OID.fullmatch(expected_tree) or self._git(root,"rev-parse",expected_head+"^{tree}")!=expected_tree:
+                    raise RuntimeError("reviewed tree does not match exported commit")
+            else:
+                if not isinstance(expected_diff,str):
+                    raise RuntimeError("review evidence required")
+                actual = self._git(root, "diff", "--no-ext-diff", "--no-textconv", "--binary",
+                                   expected_remote, expected_head, "--")
+                if actual != expected_diff.rstrip("\n"):
+                    raise RuntimeError("reviewed diff does not match exported commit")
             hooks = root / "trusted-hooks"
             hooks.mkdir(mode=0o700)
             hook = hooks / "pre-push"

@@ -22,3 +22,6 @@ Never publish secrets, VPS private configuration, credentials or unsanitized sou
 
 ## Development workflow efficiency
 Use one local working tree as the active source. Use available conversation context first; use MCP Memory handoff on session change or insufficient context, update it at session end, GitHub fallback only if unavailable. Do not continuously reconcile the three systems. Use git/development_status for lightweight local metadata; request detail only for review. Use owner-defined default validation profile, reuse exact valid receipts, and use finalize for reviewed publication preparation. Reconcile against the approved integration commit only at integration boundaries; never discard nonidentical local files or staged changes.
+
+### Tree-based development review
+Use compact development status and finalize for routine work. Use git review with format=manifest for whole-tree metadata and review identity; request paths only for files requiring textual diff. Do not request the full diff just for commit, validation or reconciliation. A manifest review binds the complete tree, not only selected paths. Preserve validation and revision guards. If publication is blocked, resolve the reported condition; do not bypass redaction or authorization. Existing explicit diff review remains available.

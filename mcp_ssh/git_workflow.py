@@ -13,6 +13,19 @@ class GitWorkflow:
         self.validated=validated
     def review_id(self,principal,workspace,revision,head,remote,diff):
         return hashlib.sha256(json.dumps([principal,workspace,revision,head,remote,diff],ensure_ascii=False).encode()).hexdigest()
+    def tree_review_id(self,principal,workspace,revision,head,base,manifest):
+        return "tree-v1."+self.review_id(principal,workspace,revision,head,base,
+                              {"kind":"tree-v1","tree":manifest["tree"],"base_tree":manifest["base_tree"]})
+    @staticmethod
+    def manifest_summary(manifest):
+        files=[]
+        for item in manifest["files"][:50]:
+            if len(json.dumps(files+[item],ensure_ascii=False).encode())>8000:
+                break
+            files.append(item)
+        return dict(tree=manifest["tree"],base_tree=manifest["base_tree"],files=files,
+                    changed_count=len(manifest["files"]),more_files=len(files)<len(manifest["files"]),
+                    publication_blocker=manifest["publication_blocker"])
     def run(self,principal,workspace,root,req):
         action,payload=req["action"],req["payload"]
         revision=snapshot(root)
@@ -167,24 +180,46 @@ class GitWorkflow:
                 return response("failed","REMOTE_NOT_CONFIGURED")
             remote=git.remote_head()
             base=remote
+        manifest=None
+        tree_review=False
+        want_manifest=action=="review" and (payload.get("format")=="manifest" or payload.get("paths"))
         try:
-            diff=git.review_diff(base)
+            if isinstance(git,GitAdapter) and (want_manifest or str(payload.get("review_id","")).startswith("tree-v1.")):
+                manifest=git.manifest(base)
+                tree_id=self.tree_review_id(principal,workspace,revision,head,base,manifest)
+                tree_review=True
+                if action!="review" and payload.get("review_id")!=tree_id:
+                    return response("conflict","STALE_REVIEW")
+            if want_manifest and not tree_review:
+                return response("failed","MANIFEST_UNAVAILABLE")
+            if tree_review and action!="review":
+                if manifest["publication_blocker"]:
+                    return response("denied",manifest["publication_blocker"])
+                diff=None
+            elif want_manifest and not payload.get("paths"):
+                diff=""
+            else:
+                diff=git.review_diff(base,paths=payload["paths"]) if want_manifest else git.review_diff(base)
         except DiffUnavailable as exc:
             return response("failed",str(exc))
         except RuntimeError:
-            return response("failed","DIFF_UNAVAILABLE")
-        if not isinstance(diff,str):
-            return response("failed","DIFF_INVALID")
-        if len(diff.encode())>MAX_DIFF_BYTES:
-            return response("failed","DIFF_TOO_LARGE")
-        if redact(diff)!=diff:
-            return response("failed","DIFF_REDACTED")
+            return response("failed","DIFF_OR_MANIFEST_UNAVAILABLE")
+        if diff is not None:
+            if not isinstance(diff,str):
+                return response("failed","DIFF_INVALID")
+            if len(diff.encode())>MAX_DIFF_BYTES:
+                return response("failed","DIFF_TOO_LARGE")
+            if redact(diff)!=diff:
+                return response("failed","DIFF_REDACTED")
         if snapshot(root)!=revision:
             return response("conflict","STALE_REVISION")
-        review=self.review_id(principal,workspace,revision,head,base,diff)
+        review=tree_id if tree_review else self.review_id(principal,workspace,revision,head,base,diff)
         if action=="review":
             if payload.get("cursor"):
                 return response("failed","CURSOR_UNAVAILABLE")
+            data=dict(head=head,remote_head=remote,base_head=base,diff=diff,review_id=review)
+            if tree_review:
+                data["manifest"]=self.manifest_summary(manifest)
             if len(diff.encode()) > 12000:
                 backend = getattr(git, "backend", None)
                 store = getattr(backend, "artifact_store", None)
@@ -198,10 +233,11 @@ class GitWorkflow:
                     return response("failed","DIFF_ARTIFACT_QUOTA")
                 except Exception:
                     return response("failed","DIFF_ARTIFACT_FAILED")
-                outcome = response("ok","ok",head=head,remote_head=remote,base_head=base,diff="",review_id=review)
-                outcome.update(artifacts=[artifact], truncated=True, next_action="inspect/artifact")
+                data["diff"]=""
+                outcome = response("ok","ok",**data)
+                outcome.update(artifacts=[{k:artifact[k] for k in ("id","kind","size_bytes")}], truncated=True, next_action="inspect/artifact")
                 return outcome
-            return response("ok","ok",head=head,remote_head=remote,base_head=base,diff=diff,review_id=review)
+            return response("ok","ok",**data)
         if payload["review_id"]!=review:
             return response("conflict","STALE_REVIEW")
         if not self.validated(principal,workspace,revision):
@@ -210,16 +246,19 @@ class GitWorkflow:
             return response("conflict","STALE_REMOTE")
         if action=="publish" and head!=remote:
             return response("conflict","PUBLISH_REQUIRES_REMOTE_BASE")
-        if action=="push" and git.review_diff():
+        if action=="push" and (git.status()["dirty"] if tree_review else git.review_diff()):
             return response("conflict","DIRTY_WORKTREE")
         committed=False
         if action in ("commit","publish"):
-            if not diff:
+            if (manifest["tree"]==manifest["base_tree"] if tree_review else not diff):
                 return response("failed","NO_CHANGES")
             if isinstance(git,GitAdapter):
-                if base!=head and not git.review_diff():
+                if base!=head and not (git.status()["dirty"] if tree_review else git.review_diff()):
                     return response("failed","NO_WORKTREE_CHANGES")
-                git.commit(payload["message"],base=base,reviewed=diff)
+                if tree_review:
+                    git.commit(payload["message"],expected_tree=manifest["tree"])
+                else:
+                    git.commit(payload["message"],base=base,reviewed=diff)
             else:
                 git.commit(payload["message"])
             new_head=git.head()
@@ -227,13 +266,20 @@ class GitWorkflow:
                 return response("failed","COMMIT_UNVERIFIED")
             head=new_head
             committed=True
-            if (action=="publish" or isinstance(git,GitAdapter)) and (git.review_diff(base)!=diff or git.review_diff()):
+            if tree_review:
+                identity=git.tree_identity(head)
+                if identity["tree"]!=manifest["tree"] or identity["base_tree"]!=manifest["tree"] or git.status()["dirty"]:
+                    return response("partial","COMMIT_TREE_CHANGED",head=head,committed=True,pushed=False)
+            elif (action=="publish" or isinstance(git,GitAdapter)) and (git.review_diff(base)!=diff or git.review_diff()):
                 return response("partial","COMMIT_DIFF_CHANGED",head=head,committed=True,pushed=False)
         if action in ("push","publish"):
             try:
                 # Adapter must use ordinary fast-forward push with atomic remote
                 # expectation enforcement; no force or arbitrary remote URLs.
-                git.push(expected_remote=remote,expected_head=head,expected_diff=diff)
+                if tree_review:
+                    git.push(expected_remote=remote,expected_head=head,expected_tree=manifest["tree"])
+                else:
+                    git.push(expected_remote=remote,expected_head=head,expected_diff=diff)
                 if git.remote_head()!=head:
                     raise RuntimeError("push not verified")
             except Exception:

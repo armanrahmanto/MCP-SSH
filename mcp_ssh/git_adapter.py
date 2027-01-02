@@ -15,7 +15,7 @@ class SyncRejected(RuntimeError):
 
 # A single isolated step: temporary index and object storage disappear after review.
 _REVIEW = r"""
-import hashlib, json, os, pathlib, shutil, subprocess, sys, tempfile
+import hashlib, json, os, pathlib, re, shutil, subprocess, sys, tempfile
 git = ["git", "--no-replace-objects", "--no-optional-locks", "-c", "core.hooksPath=/dev/null",
        "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "commit.gpgsign=false"]
 def run(*args, env=None):
@@ -42,9 +42,60 @@ with tempfile.TemporaryDirectory(prefix="mcp-review-", dir="/tmp") as d:
             run("read-tree", "HEAD", env=env)
         run("add", "-A", "--", ".", env=env)
     else:
-        env = None
+        if index.is_file():
+            shutil.copyfile(index, root / "index")
+        else:
+            run("read-tree", "HEAD", env=env)
     limit = int(sys.argv[3])
-    if len(sys.argv) > 4 and sys.argv[4] == "bundle":
+    operation = sys.argv[4] if len(sys.argv) > 4 else "diff"
+    if operation in ("tree", "manifest"):
+        tree = run("write-tree", env=env).decode("ascii").strip()
+        base_tree = run("rev-parse",base+"^{tree}",env=env).decode("ascii").strip()
+        result = dict(tree=tree,base_tree=base_tree)
+        if operation == "manifest":
+            raw = run("diff","--cached","--raw","-z","--no-abbrev","-M",base,"--",env=env)
+            if len(raw)>limit:
+                sys.exit(20)
+            parts=iter(raw.split(b"\x00")[:-1])
+            entries=[]
+            checked=set()
+            remaining=16*1024*1024
+            reason=None
+            # Preserve fail-closed publication: scan complete affected old/new blobs
+            # without returning source or assembling a diff. Conservative by design.
+            pattern=sys.argv[5]
+            for header in parts:
+                old_mode,mode,old_oid,oid,status=header.decode("ascii").lstrip(":").split()
+                path=next(parts).decode("utf-8")
+                old_path=path if status.startswith("R") else None
+                if old_path is not None:
+                    path=next(parts).decode("utf-8")
+                item=dict(path=path,status=status[0],old_mode=old_mode,mode=mode,old_oid=old_oid,oid=oid)
+                if old_path is not None: item["old_path"]=old_path
+                entries.append(item)
+                for m,o in ((old_mode,old_oid),(mode,oid)):
+                    if m=="000000" or o in checked or reason: continue
+                    checked.add(o)
+                    if m not in ("100644","100755"):
+                        reason="MANIFEST_SPECIAL_FILE_UNSUPPORTED"; break
+                    size=int(run("cat-file","-s",o,env=env))
+                    remaining-=size
+                    if remaining<0:
+                        reason="MANIFEST_SCAN_LIMIT"; break
+                    body=run("cat-file","blob",o,env=env)
+                    if b"\x00" in body:
+                        reason="MANIFEST_BINARY_UNSUPPORTED"; break
+                    try: text=body.decode("utf-8")
+                    except UnicodeDecodeError:
+                        reason="MANIFEST_BINARY_UNSUPPORTED"; break
+                    if re.search(pattern,text):
+                        reason="MANIFEST_REDACTION_REQUIRED"; break
+            result.update(files=entries,publication_blocker=reason)
+        encoded=json.dumps(result,ensure_ascii=False,separators=(",",":")).encode()
+        if len(encoded)>limit: sys.exit(20)
+        sys.stdout.buffer.write(hashlib.sha256(encoded).hexdigest().encode()+b"\n"+encoded)
+        sys.exit(0)
+    if operation == "bundle":
         raw = run("diff", "--cached", "--raw", "-z", "--no-abbrev", "-M", base, "--", env=env)
         if len(raw) > limit:
             sys.exit(20)
@@ -78,7 +129,7 @@ with tempfile.TemporaryDirectory(prefix="mcp-review-", dir="/tmp") as d:
         sys.stdout.buffer.write(hashlib.sha256(encoded).hexdigest().encode()+b"\n"+encoded)
         sys.exit(0)
     with subprocess.Popen(git + ["diff", "--cached", "--no-ext-diff", "--no-textconv",
-                                 "--binary", base, "--"], env=env, stdout=subprocess.PIPE) as proc:
+                                 "--binary", base, "--", *(":(literal)"+p for p in sys.argv[5:])], env=env, stdout=subprocess.PIPE) as proc:
         diff = proc.stdout.read(limit + 1)
         if len(diff) > limit:
             proc.kill()
@@ -156,7 +207,11 @@ class GitAdapter:
         return {k:data[k] for k in ("head","branch","dirty","sync_configured","publish_configured")}
     def reconcile_identical(self, target):
         # Only the index/ref advance; the working tree is never rewritten.
-        if self.review_diff("HEAD",staged=True) or self.review_diff(target):
+        staged = self.tree_identity("HEAD",staged=True)
+        if staged["tree"] != staged["base_tree"]:
+            return False
+        identity = self.tree_identity(target)
+        if identity["tree"] != identity["base_tree"]:
             return False
         self.command("reset","--mixed","--no-refresh",target)
         return True
@@ -202,12 +257,25 @@ class GitAdapter:
         return True
     def switch(self,name):
         self.command("switch","--no-guess","--no-overwrite-ignore",name)
-    def review_diff(self, base="HEAD", *, staged=False):
-        return self._review_capture(base, staged=staged)
+    def review_diff(self, base="HEAD", *, staged=False, paths=()):
+        return self._review_capture(base, staged=staged, paths=paths)
+    def tree_identity(self, base="HEAD", *, staged=False):
+        data = json.loads(self._review_capture(base, staged=staged, operation="tree"))
+        for key in ("tree","base_tree"):
+            if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", data[key]):
+                raise DiffUnavailable("TREE_IDENTITY_INVALID")
+        return data
+    def manifest(self, base="HEAD"):
+        from .artifacts import REDACTION_PATTERN
+        data=json.loads(self._review_capture(base,operation="manifest",paths=(REDACTION_PATTERN,)))
+        for key in ("tree","base_tree"):
+            if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", data[key]):
+                raise DiffUnavailable("TREE_IDENTITY_INVALID")
+        return data
     def publication_files(self, base):
-        return json.loads(self._review_capture(base, bundle=True))
-    def _review_capture(self, base, *, staged=False, bundle=False):
-        result=self.backend.run(("python3","-I","-c",_REVIEW,base,"staged" if staged else "worktree",str(MAX_DIFF_BYTES),*(("bundle",) if bundle else ())),".",120)
+        return json.loads(self._review_capture(base, operation="bundle"))
+    def _review_capture(self, base, *, staged=False, operation="diff", paths=()):
+        result=self.backend.run(("python3","-I","-c",_REVIEW,base,"staged" if staged else "worktree",str(MAX_DIFF_BYTES),operation,*paths),".",120)
         try:
             if result.status!="ok" or result.exit_code!=0 or result.log_error:
                 code={20:"DIFF_TOO_LARGE",21:"DIFF_ENCODING_UNSUPPORTED",22:"BUNDLE_FILE_UNSUPPORTED"}.get(result.exit_code)
@@ -235,7 +303,7 @@ class GitAdapter:
             digest,sep,diff=raw.partition(b"\n")
             if not sep or len(diff)>MAX_DIFF_BYTES or hashlib.sha256(diff).hexdigest().encode()!=digest:
                 raise DiffUnavailable("DIFF_HASH_OR_REDACTION_FAILED")
-            if b"\nGIT binary patch\n" in diff:
+            if operation == "diff" and b"\nGIT binary patch\n" in diff:
                 raise DiffUnavailable("DIFF_BINARY_UNSUPPORTED")
             try:
                 return diff.decode("utf-8")
@@ -249,16 +317,21 @@ class GitAdapter:
         except RuntimeError:
             return False
         return True
-    def commit(self,message,*,base=None,reviewed=None):
+    def commit(self,message,*,base=None,reviewed=None,expected_tree=None):
         self.command("add","-A","--",".")
-        if base is not None and self.review_diff(base,staged=True)!=reviewed:
+        if expected_tree is not None and self.tree_identity(staged=True)["tree"]!=expected_tree:
+            raise RuntimeError("Staged tree differs from review")
+        if expected_tree is None and base is not None and self.review_diff(base,staged=True)!=reviewed:
             raise RuntimeError("Staged diff differs from review")
         self.command("-c","user.name=MCP SSH","-c","user.email=mcp-ssh@localhost","commit","-m",message)
     def remote_head(self):
         if self.remote_reader is None:
             raise RuntimeError("trusted remote reader unavailable")
         return self.remote_reader()
-    def push(self,*,expected_remote,expected_head,expected_diff):
+    def push(self,*,expected_remote,expected_head,expected_diff=None,expected_tree=None):
         if self.publisher is None:
             raise RuntimeError("trusted publisher unavailable")
-        self.publisher(expected_remote=expected_remote,expected_head=expected_head,expected_diff=expected_diff)
+        if expected_tree is not None:
+            self.publisher(expected_remote=expected_remote,expected_head=expected_head,expected_tree=expected_tree)
+        else:
+            self.publisher(expected_remote=expected_remote,expected_head=expected_head,expected_diff=expected_diff)

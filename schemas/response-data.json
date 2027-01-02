@@ -533,6 +533,77 @@
         "base_head": {
           "type": "string",
           "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+        },
+        "manifest": {
+          "type": "object",
+          "properties": {
+            "tree": {
+              "type": "string"
+            },
+            "base_tree": {
+              "type": "string"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "old_mode": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "type": "string"
+                  },
+                  "old_oid": {
+                    "type": "string"
+                  },
+                  "oid": {
+                    "type": "string"
+                  },
+                  "old_path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "status",
+                  "old_mode",
+                  "mode",
+                  "old_oid",
+                  "oid"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "changed_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "more_files": {
+              "type": "boolean"
+            },
+            "publication_blocker": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "tree",
+            "base_tree",
+            "files",
+            "changed_count",
+            "more_files",
+            "publication_blocker"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [],
@@ -1121,6 +1192,12 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "tree": {
+              "type": "string"
+            },
+            "base_tree": {
+              "type": "string"
             }
           },
           "required": [
@@ -1143,6 +1220,77 @@
         },
         "pushed": {
           "type": "boolean"
+        },
+        "manifest": {
+          "type": "object",
+          "properties": {
+            "tree": {
+              "type": "string"
+            },
+            "base_tree": {
+              "type": "string"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "old_mode": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "type": "string"
+                  },
+                  "old_oid": {
+                    "type": "string"
+                  },
+                  "oid": {
+                    "type": "string"
+                  },
+                  "old_path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "status",
+                  "old_mode",
+                  "mode",
+                  "old_oid",
+                  "oid"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "changed_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "more_files": {
+              "type": "boolean"
+            },
+            "publication_blocker": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "tree",
+            "base_tree",
+            "files",
+            "changed_count",
+            "more_files",
+            "publication_blocker"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1424,6 +1572,12 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "tree": {
+              "type": "string"
+            },
+            "base_tree": {
+              "type": "string"
             }
           },
           "required": [
