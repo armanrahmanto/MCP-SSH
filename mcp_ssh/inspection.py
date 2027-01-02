@@ -50,12 +50,21 @@ def query(root,payload, *, skipped=None):
         content="\n".join(lines[start-1:end])
         cost=len(content.encode("utf-8"))+len(path.encode("utf-8"))+200
         if cost>budget or len(matches)>=40:
-            raise ResourceUnavailable("result limit; narrow query or ranges")
+            if skipped is None:
+                raise ResourceUnavailable("result limit; narrow query or ranges")
+            skipped.append(path)
+            return
         budget-=cost
         matches.append(dict(path=path,start_line=start,end_line=end,content=content,sha256=digest))
     for item in payload.get("ranges",[]):
         path=item["path"]
-        content,digest=read_source(root,path)
+        try:
+            content,digest=read_source(root,path)
+        except (OSError, ValueError, ResourceUnavailable):
+            if skipped is None:
+                raise
+            skipped.append(path)
+            continue
         lines=content.splitlines()
         start,end=item["start_line"],min(item["end_line"],len(lines))
         if start<=end:
@@ -71,6 +80,9 @@ def query(root,payload, *, skipped=None):
             dirs[:]=sorted(d for d in dirs if not d.startswith(".") and d not in SKIP)
             count+=len(dirs)+len(files)
             if count>10000:
+                if skipped is not None:
+                    skipped.append("<search entry limit>")
+                    return matches
                 raise ResourceUnavailable("search entry limit")
             for name in sorted(files):
                 if name.startswith(".") or Path(name).suffix.lower() not in SUFFIX:
@@ -84,6 +96,9 @@ def query(root,payload, *, skipped=None):
                     continue
                 total+=len(content.encode("utf-8"))
                 if total>16*1024*1024:
+                    if skipped is not None:
+                        skipped.append("<search byte limit>")
+                        return matches
                     raise ResourceUnavailable("search byte limit")
                 lines=content.splitlines()
                 for i,line in enumerate(lines,1):

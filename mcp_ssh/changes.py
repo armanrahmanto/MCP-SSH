@@ -24,7 +24,10 @@ class ChangeService:
         profiles=self.profiles.get(alias,{})
         if requested is not None and (requested != "auto" or requested in profiles):
             return requested
-        return self.defaults.get(alias) or (next(iter(profiles)) if len(profiles)==1 else None)
+        default = self.defaults.get(alias)
+        if default is not None:
+            return default  # Invalid owner defaults must fail closed, not silently fall back.
+        return next(iter(profiles)) if len(profiles)==1 else None
     def run(self,principal,tool,req,*,locked=False):
         validate_request(tool,req)
         if tool not in ("patch","validate"):

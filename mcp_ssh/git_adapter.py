@@ -73,7 +73,12 @@ with tempfile.TemporaryDirectory(prefix="mcp-review-", dir="/tmp") as d:
                 item=dict(path=path,status=status[0],old_mode=old_mode,mode=mode,old_oid=old_oid,oid=oid)
                 if old_path is not None: item["old_path"]=old_path
                 entries.append(item)
-                for m,o in ((old_mode,old_oid),(mode,oid)):
+                # Publication transfers candidate content, never the base blob.
+                # Diff export retains its independent redaction gate.
+                if re.search(pattern,path) or (old_path and re.search(pattern,old_path)):
+                    item["redaction_required"]=True
+                    reason="MANIFEST_REDACTION_REQUIRED"
+                for m,o in ((mode,oid),):
                     if m=="000000" or o in checked or reason: continue
                     checked.add(o)
                     if m not in ("100644","100755"):
@@ -88,7 +93,11 @@ with tempfile.TemporaryDirectory(prefix="mcp-review-", dir="/tmp") as d:
                     try: text=body.decode("utf-8")
                     except UnicodeDecodeError:
                         reason="MANIFEST_BINARY_UNSUPPORTED"; break
-                    if re.search(pattern,text):
+                    match = re.search(pattern,text)
+                    if match:
+                        item["redaction_required"]=True
+                        item["redaction_blob"]="base" if o==old_oid else "candidate"
+                        item["redaction_line"]=text.count("\n",0,match.start())+1
                         reason="MANIFEST_REDACTION_REQUIRED"; break
             result.update(files=entries,publication_blocker=reason)
         encoded=json.dumps(result,ensure_ascii=False,separators=(",",":")).encode()
@@ -212,6 +221,8 @@ class GitAdapter:
             return False
         identity = self.tree_identity(target)
         if identity["tree"] != identity["base_tree"]:
+            return False
+        if not self.ancestor(self.head(), target):
             return False
         self.command("reset","--mixed","--no-refresh",target)
         return True
