@@ -568,6 +568,19 @@
                   },
                   "old_path": {
                     "type": "string"
+                  },
+                  "redaction_required": {
+                    "type": "boolean"
+                  },
+                  "redaction_blob": {
+                    "enum": [
+                      "base",
+                      "candidate"
+                    ]
+                  },
+                  "redaction_line": {
+                    "type": "integer",
+                    "minimum": 1
                   }
                 },
                 "required": [
@@ -1255,6 +1268,19 @@
                   },
                   "old_path": {
                     "type": "string"
+                  },
+                  "redaction_required": {
+                    "type": "boolean"
+                  },
+                  "redaction_blob": {
+                    "enum": [
+                      "base",
+                      "candidate"
+                    ]
+                  },
+                  "redaction_line": {
+                    "type": "integer",
+                    "minimum": 1
                   }
                 },
                 "required": [
@@ -1603,6 +1629,90 @@
         },
         "publication_fallback": {
           "type": "string"
+        },
+        "manifest": {
+          "type": "object",
+          "properties": {
+            "tree": {
+              "type": "string"
+            },
+            "base_tree": {
+              "type": "string"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "old_mode": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "type": "string"
+                  },
+                  "old_oid": {
+                    "type": "string"
+                  },
+                  "oid": {
+                    "type": "string"
+                  },
+                  "old_path": {
+                    "type": "string"
+                  },
+                  "redaction_required": {
+                    "type": "boolean"
+                  },
+                  "redaction_blob": {
+                    "enum": [
+                      "base",
+                      "candidate"
+                    ]
+                  },
+                  "redaction_line": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "path",
+                  "status",
+                  "old_mode",
+                  "mode",
+                  "old_oid",
+                  "oid"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "changed_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "more_files": {
+              "type": "boolean"
+            },
+            "publication_blocker": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "tree",
+            "base_tree",
+            "files",
+            "changed_count",
+            "more_files",
+            "publication_blocker"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [],

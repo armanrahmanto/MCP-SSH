@@ -164,3 +164,5 @@ Runtime cancel of an interrupted job requires original job revision, principal/w
 - Official validation profile absent; workspace_manager validation-profile requires root.
 - Preserve all local changes. Next: owner-authorized profile registration, validation gate, finalize bundle.
 - Final security review pending; do not repeat baseline.
+
+- Phase 2 acceptance hotfix: manifest redaction diagnostics added to strict review/development_status/finalize response contracts; finalize now accepts manifest evidence. Three targeted publication/reconcile regressions pass. Production remains e81d479 until hotfix publication and owner cutover. TradingSystem source untouched.
